@@ -4,7 +4,7 @@ English · [繁體中文](README.zh-TW.md)
 
 FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
 
-Phase 1 includes a SQLGlot rewriter, a read-only SQLite executor and optional local multilingual embeddings. The default test suite uses fixed vectors.
+Phase 2 exposes the read-only SQLite query engine through Python, a CLI and four MCP tools. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
 
 ## Run the tests locally
 
@@ -17,9 +17,47 @@ python -m venv .venv
 Run `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+## CLI quick start
+
+Run these commands once from the repository root with a fresh `sample.db`. The first command creates a small fixture with two-dimensional vectors. The CLI opens it read-only. Leave `FACTQL_E5_DIR` unset for this fixture.
+
+```sh
+python -c "import sqlite3, pathlib, factql; db = sqlite3.connect('sample.db'); factql.initialize(db, 2); db.executescript(pathlib.Path('tests/sample.sql').read_text(encoding='utf8')); db.close()"
+factql --db sample.db schema
+factql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+factql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
+factql --db sample.db evidence 2
+```
+
+The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `python -m factql` in place of `factql` if needed. Put global options before the command. Use `FACTQL_DB` instead of `--db`, or pass `-` to query or explain to read UTF-8 SQL from stdin. Successful commands print JSON. Errors go to stderr with a nonzero exit code.
+
+## MCP server
+
+Run `factql --db sample.db serve` over stdio, or let an MCP client start the process. For clients using the following configuration format, replace both paths with absolute paths. On Windows, use a Python executable such as `C:/projects/FactQL/.venv/Scripts/python.exe`.
+
+```json
+{
+  "mcpServers": {
+    "factql": {
+      "command": "/absolute/path/to/.venv/bin/python",
+      "args": ["-m", "factql", "--db", "/absolute/path/to/sample.db", "serve"]
+    }
+  }
+}
+```
+
+| MCP tool | CLI | Result |
+| --- | --- | --- |
+| `describe_schema()` | `schema` | Tables, columns, examples, memory types and model availability |
+| `query_memory(sql)` | `query SQL` | Columns and positional rows, including duplicate column names. BLOBs return only their length in bytes |
+| `explain_query(sql)` | `explain SQL` | Rewritten SQLite and parameter types. No execution, query plan or embedding inference |
+| `get_evidence(memory_id)` | `evidence ID` | Linked episodes and raw logs, ordered by episode time and ID. Missing memories have `found=false`. Unlinked memories have `found=true` and empty sources |
+
+The host selects one database at startup. No network listener is opened. Connect only trusted clients since queries and evidence can expose original conversations. Treat stored text as untrusted input. For semantic queries, use a database indexed with the matching model and add `--model /absolute/path/to/e5` before `query` or `serve`. The test suite starts real CLI and MCP subprocesses. Setting `FACTQL_E5_DIR` enables the optional model tests on both transports.
 
 ## Local semantic search
 
@@ -76,7 +114,7 @@ The tests run both sides of each rewrite below against the same fixtures.
 
 ## Stack
 
-Python's sqlite3 driver connects to SQLite. [SQLGlot](https://sqlglot.com/sqlglot.html) parses and rewrites queries. SQLite handles joins, filtering, sorting and recursion. [sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) handles vector search and FTS5 handles keyword search. The CLI and FastMCP server will share a read-only query interface.
+Python's sqlite3 driver connects to SQLite. [SQLGlot](https://sqlglot.com/sqlglot.html) parses and rewrites queries. SQLite handles joins, filtering, sorting and recursion. [sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) handles vector search and FTS5 handles keyword search. The CLI and FastMCP server share a read-only query interface.
 
 If distributing a single executable becomes a priority, evaluate Go with the [CGO or WASM bindings](https://alexgarcia.xyz/sqlite-vec/go.html). Verify SQLite dialect support, alias resolution and generated SQL against the same fixtures before switching. Model weights also need a distribution plan.
 
@@ -170,6 +208,6 @@ UNION deduplicates nodes at each depth. The hop limit bounds cycles and IN preve
 
 1. Parse exactly one SELECT with an optional WITH clause. Check nested queries, tables and functions against allowlists before and after rewriting. Reject multiple statements, writes following WITH, ATTACH, PRAGMA and load_extension.
 2. Open SQLite with [mode=ro](https://sqlite.org/uri.html), load only the designated sqlite-vec extension during startup and disable extension loading immediately. Use query_only, the [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html), execution deadlines and row limits.
-3. Phases 0–1 cover storage, fixtures, proposal filtering, version boundaries, vector thresholds, KNN omissions, cycles and read-only enforcement. Phase 2 adds the CLI and MCP tools `describe_schema` and `query_memory(sql)`. Phase 3 adds memory extraction, replacement detection and diff review.
+3. Phases 0–1 cover storage, fixtures, proposal filtering, version boundaries, vector thresholds, KNN omissions, cycles and read-only enforcement. Phase 2 adds the CLI and MCP tools `describe_schema`, `query_memory`, `explain_query` and `get_evidence`. Phase 3 adds memory extraction, replacement detection and diff review.
 
 Use a trusted database file. The reader accepts a subset of SQLite SELECT, including joins, CTEs, subqueries, common aggregates and FTS5 MATCH. The [AST allowlist](factql/transpiler.py) reserves `fq_` identifiers and rejects caller-supplied placeholders. Use explicit aliases on base memory tables for extension calls. Input is limited to 32,768 characters. By default the reader raises on more than 1,000 rows and checks a two-second SQLite execution budget via a progress handler. This is a cooperative limit and excludes embedding time. Read-only access still exposes all allowed tables, including raw logs.

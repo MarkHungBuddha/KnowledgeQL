@@ -1,2 +1,4 @@
 sqlite-vec==0.1.9
 sqlglot==30.40.0
+fastmcp==4.2.10
+typer==0.29.4

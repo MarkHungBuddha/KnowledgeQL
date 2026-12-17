@@ -101,7 +101,8 @@ def parse(sql):
     return statements[0]
 
 
-def transpile(sql: str, encoder: Encoder | None = None) -> Plan:
+def compile_query(sql: str) -> tuple[Plan, dict[str, str]]:
+    """Validate and rewrite SQL, leaving query vectors unbound for inspection."""
     if len(sql) > 32768 or "\x00" in sql:
         raise ValueError("Invalid SQL input")
     tree = parse(sql)
@@ -180,8 +181,14 @@ def transpile(sql: str, encoder: Encoder | None = None) -> Plan:
     validate(tree, generated=True)
     output = tree.sql(dialect="sqlite", comments=False, unsupported_level=sqlglot.ErrorLevel.RAISE)
     validate(parse(output), generated=True)
+    return Plan(output, params), embeddings
+
+
+def transpile(sql: str, encoder: Encoder | None = None) -> Plan:
+    plan, embeddings = compile_query(sql)
+    params = plan.params.copy()
     for text, key in embeddings.items():
         if encoder is None:
             raise ValueError("Semantic search requires a local encoder")
         params[key] = vector(encoder.query(text), encoder.dimensions)
-    return Plan(output, params)
+    return Plan(plan.sql, params)

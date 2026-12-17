@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "factql"
+version = "0.1.0"
+description = "Read-only SQL queries over local agent memory"
+readme = "README.md"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[project.scripts]
+factql = "factql.cli:app"
+
+[tool.setuptools]
+packages = ["factql"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+factql = ["schema.sql"]

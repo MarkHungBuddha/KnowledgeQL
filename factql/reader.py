@@ -1,13 +1,13 @@
 """Read-only execution for trusted FactQL database files and untrusted queries."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 import sqlite3
 import time
 
 from . import load_vec
 from .embedding import Encoder
-from .transpiler import FUNCTIONS, TABLES, transpile
+from .transpiler import FUNCTIONS, TABLES, Plan, transpile
 
 
 def authorize(action, first, second, database, source):
@@ -22,11 +22,8 @@ def authorize(action, first, second, database, source):
     return sqlite3.SQLITE_OK if allowed else sqlite3.SQLITE_DENY
 
 
-def query_memory(path: str | Path, sql: str, encoder: Encoder | None = None,
-                 *, max_rows: int = 1000, timeout: float = 2.0) -> list[tuple]:
-    if not 1 <= max_rows <= 10000 or not 0 < timeout <= 60:
-        raise ValueError("Invalid query budget")
-    plan = transpile(sql, encoder)
+@contextmanager
+def read_connection(path: str | Path, timeout: float = 2.0):
     uri = Path(path).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=timeout)) as db:
         db.execute("PRAGMA query_only=ON")
@@ -37,7 +34,21 @@ def query_memory(path: str | Path, sql: str, encoder: Encoder | None = None,
         db.set_authorizer(authorize)
         deadline = time.monotonic() + timeout
         db.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
-        rows = db.execute(plan.sql, plan.params).fetchmany(max_rows + 1)
+        yield db
+
+
+def _execute(path: str | Path, plan: Plan, *, max_rows: int = 1000, timeout: float = 2.0):
+    if not 1 <= max_rows <= 10000 or not 0 < timeout <= 60:
+        raise ValueError("Invalid query budget")
+    with read_connection(path, timeout) as db:
+        cursor = db.execute(plan.sql, plan.params)
+        rows = cursor.fetchmany(max_rows + 1)
         if len(rows) > max_rows:
             raise ValueError("Too many results; narrow the query or add LIMIT")
-        return rows
+        return [col[0] for col in cursor.description], rows
+
+
+def query_memory(path: str | Path, sql: str, encoder: Encoder | None = None,
+                 *, max_rows: int = 1000, timeout: float = 2.0) -> list[tuple]:
+    plan = transpile(sql, encoder)
+    return _execute(path, plan, max_rows=max_rows, timeout=timeout)[1]

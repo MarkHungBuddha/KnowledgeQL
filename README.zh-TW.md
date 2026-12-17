@@ -4,7 +4,7 @@
 
 FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
 
-Phase 1 已提供 SQLGlot 轉譯器、SQLite 唯讀查詢介面和本機多語言向量模型。預設測試使用固定向量。
+Phase 2 可透過 Python、CLI 和四個 MCP 工具查詢 SQLite 記憶資料庫，也能搭配本機多語言模型。預設測試使用固定向量。
 
 ## 在本機執行測試
 
@@ -17,9 +17,47 @@ python -m venv .venv
 在 Windows PowerShell 執行 `.\.venv\Scripts\Activate.ps1`，在 macOS 或 Linux 執行 `source .venv/bin/activate`。
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+## 試用 CLI
+
+請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。這組資料不需要設定 `FACTQL_E5_DIR`。
+
+```sh
+python -c "import sqlite3, pathlib, factql; db = sqlite3.connect('sample.db'); factql.initialize(db, 2); db.executescript(pathlib.Path('tests/sample.sql').read_text(encoding='utf8')); db.close()"
+factql --db sample.db schema
+factql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+factql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
+factql --db sample.db evidence 2
+```
+
+查詢會回傳 `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`。也可以用 `python -m factql` 取代 `factql`。共用選項要放在子指令之前。可用環境變數 `FACTQL_DB` 取代 `--db`。若要從標準輸入讀取 UTF-8 SQL，請在 query 或 explain 後面加上 `-`。成功時輸出 JSON，失敗時會將錯誤訊息寫入標準錯誤輸出，並回傳非零結束碼。
+
+## MCP 伺服器
+
+執行 `factql --db sample.db serve` 就能透過標準輸入與輸出（stdio）通訊，也可以讓 MCP 用戶端啟動伺服器。若用戶端採用以下設定格式，請將兩個路徑改成實際的絕對路徑。Windows 的 Python 路徑可寫成 `C:/projects/FactQL/.venv/Scripts/python.exe`。
+
+```json
+{
+  "mcpServers": {
+    "factql": {
+      "command": "/absolute/path/to/.venv/bin/python",
+      "args": ["-m", "factql", "--db", "/absolute/path/to/sample.db", "serve"]
+    }
+  }
+}
+```
+
+| MCP 工具 | CLI | 回傳內容 |
+| --- | --- | --- |
+| `describe_schema()` | `schema` | 資料表、欄位、範例、記憶類型與模型設定狀態 |
+| `query_memory(sql)` | `query SQL` | 欄名與依欄位順序排列的資料列，同名欄位也會保留。BLOB 只回傳位元組數 |
+| `explain_query(sql)` | `explain SQL` | 轉譯後的 SQLite 語句與參數型別。不執行查詢、不產生執行計畫，也不計算向量 |
+| `get_evidence(memory_id)` | `evidence ID` | 依事件時間與 ID 排序的片段和原文。找不到記憶時回傳 `found=false`，有記憶但未連結來源時則回傳 `found=true` 和空的來源清單 |
+
+伺服器啟動時會固定使用一個資料庫，不開放網路連線。查詢和查證工具都能讀取原始對話，請只讓信任的用戶端連線。原文可能包含指令，請當作資料閱讀。若要進行語意搜尋，請使用已用相同模型建立索引的資料庫，並在 `query` 或 `serve` 前加上 `--model /absolute/path/to/e5`。整合測試會啟動 CLI 和 MCP 子程序，設定 `FACTQL_E5_DIR` 後也會透過這兩個介面測試實際模型。
 
 ## 本機語意搜尋
 
@@ -76,7 +114,7 @@ SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 
 ## 技術選擇
 
-先用 Python、標準庫 sqlite3、[SQLGlot](https://sqlglot.com/sqlglot.html)、[sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) 和 FTS5。SQLGlot 負責解析與改寫語法樹，SQLite 負責篩選、聯結、排序與遞迴。FTS5 留給關鍵字查詢。第二階段讓 CLI 和 FastMCP 共用同一個唯讀入口。
+先用 Python、標準庫 sqlite3、[SQLGlot](https://sqlglot.com/sqlglot.html)、[sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) 和 FTS5。SQLGlot 負責解析與改寫語法樹，SQLite 負責篩選、聯結、排序與遞迴。FTS5 留給關鍵字查詢。CLI 和 FastMCP 共用同一個唯讀入口。
 
 若日後需要單一執行檔，再評估 Go。[sqlite-vec 的 Go 綁定](https://alexgarcia.xyz/sqlite-vec/go.html) 可選 CGO 或 WASM。改用 Go 前，先用相同測例驗證 SQLite 方言、別名解析與 SQL 輸出。發行時也要考慮如何提供本機模型權重。
 
@@ -170,6 +208,6 @@ UNION 合併同一深度的重複節點，跳數上限讓環路停下來，IN �
 
 1. 解析完整輸入，只接受一條 SELECT，允許前置 WITH。逐層檢查 CTE、子查詢、資料表與函式白名單，改寫後再檢查一次。拒絕多語句、WITH 後接寫入、ATTACH、PRAGMA 和 load_extension。
 2. 以 [mode=ro](https://sqlite.org/uri.html) 開啟資料庫，啟動時只載入指定的 sqlite-vec，隨即關閉擴充載入。啟用 query_only，搭配 [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html)、執行時間和回傳筆數上限。
-3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory(sql)`。Phase 3 再處理記憶拆分、版本取代偵測與差異審核。
+3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory`、`explain_query` 和 `get_evidence`。Phase 3 再處理記憶拆分、版本取代偵測與差異審核。
 
 請使用來源可信的資料庫檔案。唯讀介面支援部分 SQLite SELECT 語法，包括聯結、CTE、子查詢、常用聚合函式與 FTS5 MATCH。[AST 白名單](factql/transpiler.py) 保留 `fq_` 開頭的識別字，不接受使用者提供的參數預留位置。使用擴充函式時，請替記憶資料表明確指定別名。輸入上限為 32,768 個字元。預設超過 1,000 筆就會回報錯誤。SQLite 會定期檢查執行時間是否超過兩秒，實際中止時間可能較晚，向量化時間另計。唯讀介面仍可讀取白名單內的所有資料表，包括原始紀錄。
