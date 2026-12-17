@@ -69,6 +69,18 @@ class QueryTests(unittest.TestCase):
         self.assertEqual(self.read(prefix + "SEMANTIC_MATCH(m.content,'db',2) > 0.8"), [(2,)])
         self.assertEqual(self.read(prefix + "SEMANTIC_MATCH(m.content,'db') > 1"), [])
 
+    def test_rank_eligible_decisions(self):
+        with self.db:
+            self.db.execute("INSERT INTO memories VALUES (5,'missing','DECISION','ACTIVE',NULL,0,NULL,7)")
+        sql = """SELECT m.id FROM current_memories m WHERE m.type='DECISION'
+                 ORDER BY SEMANTIC_MATCH(m.content,'db') DESC, m.id LIMIT 5"""
+        self.assertEqual(self.read(sql), [(2,)])
+        self.assertEqual(self.encoder.calls, ["db"])
+        for invalid in [sql.replace("DESC", "ASC"), sql.replace("m.content", "m.id"),
+                        sql.replace("SELECT", "SELECT DISTINCT")]:
+            with self.assertRaises(ValueError):
+                self.read(invalid)
+
     def test_bound_values_and_embedding_reuse(self):
         plan = transpile("""SELECT m.id FROM memories AS m
           WHERE SEMANTIC_MATCH(m.content,'don''t') > -0.1

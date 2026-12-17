@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04, windows-2025, macos-latest]
         python: ["3.12", "3.14"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -40,6 +40,23 @@ jobs:
         run: |
           factql --db smoke.db init
           factql --db smoke.db schema
+
+  retrieval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - run: python -m pip install -r requirements-local.txt
+      - run: python scripts/download_e5.py
+      - run: python -m benchmarks.retrieval .venv/e5 --min-hits-at-5 20
+      - run: python -m unittest discover -s tests -v
+        env:
+          FACTQL_E5_DIR: .venv/e5
 
   audit:
     runs-on: ubuntu-24.04

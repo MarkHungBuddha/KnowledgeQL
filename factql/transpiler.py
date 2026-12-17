@@ -78,7 +78,10 @@ def source(predicate, column, name):
         parent = parent.parent
     if not isinstance(parent, exp.Where) or not isinstance(parent.parent, exp.Select):
         raise ValueError("Extensions require a top-level WHERE conjunct")
-    select = parent.parent
+    return resolve_alias(parent.parent, column, name)
+
+
+def resolve_alias(select, column, name):
     if not isinstance(column, exp.Column) or column.name.lower() != name or column.db:
         raise ValueError(f"Expected qualified {name}")
     relations = []
@@ -90,6 +93,22 @@ def source(predicate, column, name):
             or matches[0].name.lower() not in {"memories", "current_memories"}):
         raise ValueError("Expected an explicit memories or current_memories alias")
     return column.table
+
+
+def rank_matches(fn, q):
+    order = fn.parent
+    select = order.parent.parent
+    if (not isinstance(select, exp.Select) or not order.args.get("desc")
+            or select.args.get("group") or select.args.get("distinct")
+            or any(select.find_all(exp.AggFunc))):
+        raise ValueError("Use ORDER BY SEMANTIC_MATCH(...) DESC on ungrouped rows")
+    alias = resolve_alias(select, fn.expressions[0], "content")
+    key = exp.column("id", table=alias, quoted=True)
+    # Score only eligible memories, without joining extra columns into SELECT *.
+    score = parse(f"SELECT 1 - vec_distance_cosine(fq_v.embedding, {q}) FROM memories_vec fq_v")
+    score = score.where(exp.column("rowid", table="fq_v").eq(key))
+    fn.replace(score.subquery())
+    select.where(key.copy().isin(query=parse("SELECT rowid FROM memories_vec")), copy=False)
 
 
 def parse(sql):
@@ -156,6 +175,9 @@ def compile_query(sql: str) -> tuple[Plan, dict[str, str]]:
             else:
                 tree.set("with_", clause)
             fn.replace(group.copy().isin(query=extra))
+        elif name == "semantic_match" and len(args) == 2 and isinstance(fn.parent, exp.Ordered):
+            q = ":" + embeddings.setdefault(literal(args[1], str), prefix + "q")
+            rank_matches(fn, q)
         elif name == "semantic_match" and len(args) in (2, 3):
             pred = fn.parent
             if not isinstance(pred, exp.GT) or pred.this is not fn:

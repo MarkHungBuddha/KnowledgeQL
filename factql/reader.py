@@ -31,8 +31,8 @@ def read_connection(path: str | Path, timeout: float = 2.0):
         db.execute("PRAGMA query_only=ON")
         load_vec(db)
         # Connect trusted virtual tables before restricting schema access.
-        for table in ("memories_vec", "memories_fts"):
-            db.execute(f"SELECT rowid FROM {table} LIMIT 0")
+        db.execute("SELECT rowid FROM memories_vec LIMIT 0")
+        db.execute("SELECT rowid FROM memories_fts LIMIT 0")
         db.set_authorizer(authorize)
         db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, RESULT_BYTES)
         db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 128)
