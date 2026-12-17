@@ -4,7 +4,7 @@
 
 FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
 
-目前已完成 SQLite 結構與測試資料。v0.1 的轉譯器與本機模型尚未接上。向量化將在本機執行，查詢文字與記憶都不會送到外部 API。模型尚未選定，測試使用固定的二維向量。
+Phase 1 已提供 SQLGlot 轉譯器、SQLite 唯讀查詢介面和本機多語言向量模型。預設測試使用固定向量。
 
 ## 在本機執行測試
 
@@ -21,6 +21,48 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
+## 本機語意搜尋
+
+先安裝選用套件，再下載一次[量化版 multilingual E5 Small](https://huggingface.co/Xenova/multilingual-e5-small)。下載腳本會核對固定版本中每個檔案的 SHA-256。推論只讀取本機檔案。執行測試前將環境變數 `FACTQL_E5_DIR` 設為 `.venv/e5`，就會一併測試繁中和英文查詢。
+
+```sh
+python -m pip install -r requirements-local.txt
+python scripts/download_e5.py
+```
+
+在專案根目錄執行以下範例，請使用尚未建立的 `demo.db`。只有建表和建立索引時需要寫入權限。
+
+```python
+from contextlib import closing
+import sqlite3
+from factql import initialize
+from factql.embedding import LocalE5, rebuild_index
+from factql.reader import query_memory
+from factql.transpiler import transpile
+
+model = LocalE5(".venv/e5")
+with closing(sqlite3.connect("demo.db")) as db:
+    initialize(db, model.dimensions)
+    with db:
+        db.execute("INSERT INTO themes VALUES (7, 'Storage')")
+        db.execute("""INSERT INTO memories VALUES
+            (1, '我們決定使用 SQLite', 'DECISION', 'ACTIVE', NULL, 0, NULL, 7)""")
+        rebuild_index(db, model)
+
+sql = """
+SELECT m.id, m.content FROM current_memories AS m
+WHERE m.type = 'DECISION'
+  AND SEMANTIC_MATCH(m.content, '選了哪個資料庫？', 5) > 0.5
+  AND IN_RELATED_GROUPS(m.group_id, 7, 'HARD_CONSTRAINT', 2)
+"""
+print(transpile(sql, model).sql)
+print(query_memory("demo.db", sql, model))
+```
+
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。FactQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。新增或修改記憶、切換模型後，請重建索引。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
+
+`transpile` 會回傳 SQL 和綁定參數，方便檢查。`query_memory` 會自行轉譯輸入，回傳由 tuple 組成的清單。沒有使用 SEMANTIC_MATCH 時可省略模型。若要換成本機其他模型，請依照 [Encoder](factql/embedding.py) 實作 `dimensions`、`query(text)` 和 `passage(text)`。
+
 ## 查詢入口
 
 Agent 平常查 `current_memories`。這個檢視表只列出狀態為 ACTIVE 且目前有效的記憶，可能包含提案。只看已拍板的決策時，請指定類型。查歷史或稽核時，直接查 `memories` 就能看到所有版本。
@@ -30,7 +72,7 @@ SELECT id, content FROM current_memories WHERE type = 'DECISION';
 SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 ```
 
-下方的 SQLite 範例可用測試資料執行。FactQL 語法仍是草案。
+測試會用同一批資料執行下方每組 FactQL 與 SQLite 範例，比對兩者的結果。
 
 ## 技術選擇
 
@@ -49,7 +91,7 @@ SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 
 `memories.type` 可為 DECISION、FACT、RULE、PROPOSAL、GAP 或 HYPOTHESIS。`status` 記錄目前狀態 ACTIVE、SUPERSEDED 或 ARCHIVED。新版的 `supersedes_id` 指向舊版。取代或封存時須同步填入舊版的 `valid_to`。
 
-## v0.1 查詢規格草案
+## v0.1 查詢規格
 
 擴充函式只放在 WHERE 的頂層 AND 條件中。欄位須帶資料表別名，函式參數按位置填寫。轉譯器驗證欄位來源、常值型別與範圍，再產生不會與原查詢重名的參數和 CTE。無法判定來源就拒絕查詢。下列每組先列 FactQL，再列 SQLite。
 
@@ -70,7 +112,7 @@ WHERE m.type = 'DECISION' AND m.id IN (
 );
 ```
 
-需要限制候選筆數時，第三個參數 k 指定全庫最近的 k 筆，建議範圍為 1 至 100。向量表須宣告 `distance_metric=cosine`。外層條件在 KNN 之後才套用。即使第 21 筆是符合門檻的決策，前 20 筆都是提案時，以下查詢仍會回傳空集合。外層排序須另寫 ORDER BY。
+需要限制候選筆數時，第三個參數 k 指定全庫最近的 k 筆，範圍為 1 至 100。向量表須宣告 `distance_metric=cosine`。外層條件在 KNN 之後才套用。即使第 21 筆是符合門檻的決策，前 20 筆都是提案時，以下查詢仍會回傳空集合。外層排序須另寫 ORDER BY。
 
 ```sql
 SELECT m.id FROM memories AS m
@@ -103,7 +145,7 @@ WHERE m.valid_from <= :t AND (m.valid_to IS NULL OR :t < m.valid_to);
 
 ### 3. 跨主題查詢
 
-IN_RELATED_GROUPS 依序接受記憶的群組欄位、起始群組、關係類型與跳數。從第 7 組沿 HARD_CONSTRAINT 出邊走最多兩跳，包含起點。建議跳數限 0 至 4。函式只擴大群組範圍，其他 WHERE 條件仍適用。
+IN_RELATED_GROUPS 依序接受記憶的群組欄位、起始群組、關係類型與跳數。從第 7 組沿 HARD_CONSTRAINT 出邊走最多兩跳，包含起點。跳數限 0 至 4。函式只擴大群組範圍，其他 WHERE 條件仍適用。
 
 ```sql
 SELECT m.id FROM memories AS m
@@ -129,3 +171,5 @@ UNION 合併同一深度的重複節點，跳數上限讓環路停下來，IN �
 1. 解析完整輸入，只接受一條 SELECT，允許前置 WITH。逐層檢查 CTE、子查詢、資料表與函式白名單，改寫後再檢查一次。拒絕多語句、WITH 後接寫入、ATTACH、PRAGMA 和 load_extension。
 2. 以 [mode=ro](https://sqlite.org/uri.html) 開啟資料庫，啟動時只載入指定的 sqlite-vec，隨即關閉擴充載入。啟用 query_only，搭配 [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html)、執行時間和回傳筆數上限。
 3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory(sql)`。Phase 3 再處理記憶拆分、版本取代偵測與差異審核。
+
+請使用來源可信的資料庫檔案。唯讀介面支援部分 SQLite SELECT 語法，包括聯結、CTE、子查詢、常用聚合函式與 FTS5 MATCH。[AST 白名單](factql/transpiler.py) 保留 `fq_` 開頭的識別字，不接受使用者提供的參數預留位置。使用擴充函式時，請替記憶資料表明確指定別名。輸入上限為 32,768 個字元。預設超過 1,000 筆就會回報錯誤。SQLite 會定期檢查執行時間是否超過兩秒，實際中止時間可能較晚，向量化時間另計。唯讀介面仍可讀取白名單內的所有資料表，包括原始紀錄。

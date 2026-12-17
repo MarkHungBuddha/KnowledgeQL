@@ -3,9 +3,10 @@ import sqlite3
 import unittest
 from pathlib import Path
 
-import sqlglot
+from unittest.mock import Mock
 
 from factql import initialize
+from factql.transpiler import transpile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -62,9 +63,12 @@ class StorageTests(unittest.TestCase):
                 current, history, _ = blocks[0].split(";")
                 self.assertEqual(self.db.execute(current).fetchall(), [(2, "SQLite")])
                 self.assertEqual(len(self.db.execute(history).fetchall()), 23)
-                for query in blocks[1::2]:
-                    sqlglot.parse_one(query, read="sqlite")
-                for query, expected in zip(blocks[2::2], [[2], [], list(range(2, 24)), list(range(1, 24))]):
+                encoder = Mock(dimensions=2)
+                encoder.query.return_value = [1, 0]
+                results = [[2], [], list(range(2, 24)), list(range(1, 24))]
+                for factql, query, expected in zip(blocks[1::2], blocks[2::2], results, strict=True):
+                    plan = transpile(factql, encoder)
+                    self.assertEqual(sorted(r[0] for r in self.db.execute(plan.sql, plan.params)), expected)
                     self.assertEqual(sorted(r[0] for r in self.db.execute(query, params)), expected)
                 before = self.db.execute(blocks[6], dict(t=params["t"] - 1))
                 self.assertIn((1,), before.fetchall())

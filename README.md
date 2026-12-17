@@ -4,7 +4,7 @@ English · [繁體中文](README.zh-TW.md)
 
 FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
 
-The SQLite schema and fixtures are ready. The v0.1 rewriter and local model are still planned. Embeddings will run locally without sending queries or memories to an external API. Model selection is open. Tests use fixed two-dimensional vectors.
+Phase 1 includes a SQLGlot rewriter, a read-only SQLite executor and optional local multilingual embeddings. The default test suite uses fixed vectors.
 
 ## Run the tests locally
 
@@ -21,6 +21,48 @@ python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
 
+## Local semantic search
+
+Install the optional dependencies and download the [quantized multilingual E5 Small model](https://huggingface.co/Xenova/multilingual-e5-small) once. The script checks the SHA-256 of each file at a pinned revision. Inference uses only local files. Set `FACTQL_E5_DIR` to `.venv/e5` before running the tests to include the English and Traditional Chinese integration test.
+
+```sh
+python -m pip install -r requirements-local.txt
+python scripts/download_e5.py
+```
+
+Run this example in the project root with a fresh `demo.db`. Only the setup code needs write access.
+
+```python
+from contextlib import closing
+import sqlite3
+from factql import initialize
+from factql.embedding import LocalE5, rebuild_index
+from factql.reader import query_memory
+from factql.transpiler import transpile
+
+model = LocalE5(".venv/e5")
+with closing(sqlite3.connect("demo.db")) as db:
+    initialize(db, model.dimensions)
+    with db:
+        db.execute("INSERT INTO themes VALUES (7, 'Storage')")
+        db.execute("""INSERT INTO memories VALUES
+            (1, 'We chose SQLite', 'DECISION', 'ACTIVE', NULL, 0, NULL, 7)""")
+        rebuild_index(db, model)
+
+sql = """
+SELECT m.id, m.content FROM current_memories AS m
+WHERE m.type = 'DECISION'
+  AND SEMANTIC_MATCH(m.content, 'Which database?', 5) > 0.5
+  AND IN_RELATED_GROUPS(m.group_id, 7, 'HARD_CONSTRAINT', 2)
+"""
+print(transpile(sql, model).sql)
+print(query_memory("demo.db", sql, model))
+```
+
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. FactQL normalizes vectors before binding. Use the same model for indexing and search. Rebuild after adding or editing memories, or switching models. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
+
+`transpile` returns SQL and bound parameters for inspection. `query_memory` compiles its input independently and returns tuples. Omit the encoder for queries without SEMANTIC_MATCH. To use another local encoder, implement `dimensions`, `query(text)` and `passage(text)` as in [Encoder](factql/embedding.py).
+
 ## Query entry points
 
 Agents should start with `current_memories`. This view includes ACTIVE memories within their validity window, including open proposals. Filter by type for confirmed decisions. Use `memories` for audits and historical queries across all versions.
@@ -30,11 +72,11 @@ SELECT id, content FROM current_memories WHERE type = 'DECISION';
 SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 ```
 
-The SQLite examples below run against the fixtures. The FactQL syntax is a draft.
+The tests run both sides of each rewrite below against the same fixtures.
 
 ## Stack
 
-Python's sqlite3 driver connects to SQLite. [SQLGlot](https://sqlglot.com/sqlglot.html) will parse and rewrite queries. SQLite handles joins, filtering, sorting and recursion. [sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) handles vector search and FTS5 handles keyword search. The CLI and FastMCP server will share a read-only query interface.
+Python's sqlite3 driver connects to SQLite. [SQLGlot](https://sqlglot.com/sqlglot.html) parses and rewrites queries. SQLite handles joins, filtering, sorting and recursion. [sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) handles vector search and FTS5 handles keyword search. The CLI and FastMCP server will share a read-only query interface.
 
 If distributing a single executable becomes a priority, evaluate Go with the [CGO or WASM bindings](https://alexgarcia.xyz/sqlite-vec/go.html). Verify SQLite dialect support, alias resolution and generated SQL against the same fixtures before switching. Model weights also need a distribution plan.
 
@@ -49,9 +91,9 @@ If distributing a single executable becomes a priority, evaluate Go with the [CG
 
 `memories.type` accepts DECISION, FACT, RULE, PROPOSAL, GAP or HYPOTHESIS. Current `status` is ACTIVE, SUPERSEDED or ARCHIVED. A new version points to its predecessor through `supersedes_id`. Set the previous version's `valid_to` when replacing or archiving it.
 
-## Draft v0.1 query syntax
+## v0.1 query syntax
 
-Use extension functions as top-level WHERE predicates joined by AND. Qualify columns with aliases and pass arguments by position. The rewriter will validate column origins, literal types and ranges, reject ambiguous references and allocate distinct parameter and CTE names. Each pair shows FactQL followed by SQLite.
+Use extension functions as top-level WHERE predicates joined by AND. Qualify columns with aliases and pass arguments by position. The rewriter validates column origins, literal types and ranges, rejects ambiguous references and allocates distinct parameter and CTE names. Each pair shows FactQL followed by SQLite.
 
 ### 1. Semantic similarity
 
@@ -70,7 +112,7 @@ WHERE m.type = 'DECISION' AND m.id IN (
 );
 ```
 
-The optional third argument k limits candidates to the nearest k vectors globally (proposed range 1–100). Declare `distance_metric=cosine` on the vector column. Outer filters apply after KNN. If the nearest 20 entries are proposals and the 21st is a qualifying decision, this query returns no rows. Use an outer ORDER BY to specify result order.
+The optional third argument k limits candidates to the nearest k vectors globally (range 1–100). Declare `distance_metric=cosine` on the vector column. Outer filters apply after KNN. If the nearest 20 entries are proposals and the 21st is a qualifying decision, this query returns no rows. Use an outer ORDER BY to specify result order.
 
 ```sql
 SELECT m.id FROM memories AS m
@@ -103,7 +145,7 @@ Historical queries must avoid an implicit `status = 'ACTIVE'` filter because a d
 
 ### 3. Related groups
 
-IN_RELATED_GROUPS takes the group column, starting group, edge type and hop limit (proposed range 0–4). Follow outgoing HARD_CONSTRAINT edges from group 7 for up to two hops, including the starting group. Other WHERE conditions still apply.
+IN_RELATED_GROUPS takes the group column, starting group, edge type and hop limit (range 0–4). Follow outgoing HARD_CONSTRAINT edges from group 7 for up to two hops, including the starting group. Other WHERE conditions still apply.
 
 ```sql
 SELECT m.id FROM memories AS m
@@ -124,8 +166,10 @@ WHERE m.group_id IN (SELECT id FROM fq_groups);
 
 UNION deduplicates nodes at each depth. The hop limit bounds cycles and IN prevents duplicate memories. Merge generated CTEs into any existing WITH clause.
 
-## Planned read-only controls and milestones
+## Read-only controls and milestones
 
 1. Parse exactly one SELECT with an optional WITH clause. Check nested queries, tables and functions against allowlists before and after rewriting. Reject multiple statements, writes following WITH, ATTACH, PRAGMA and load_extension.
 2. Open SQLite with [mode=ro](https://sqlite.org/uri.html), load only the designated sqlite-vec extension during startup and disable extension loading immediately. Use query_only, the [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html), execution deadlines and row limits.
 3. Phases 0–1 cover storage, fixtures, proposal filtering, version boundaries, vector thresholds, KNN omissions, cycles and read-only enforcement. Phase 2 adds the CLI and MCP tools `describe_schema` and `query_memory(sql)`. Phase 3 adds memory extraction, replacement detection and diff review.
+
+Use a trusted database file. The reader accepts a subset of SQLite SELECT, including joins, CTEs, subqueries, common aggregates and FTS5 MATCH. The [AST allowlist](factql/transpiler.py) reserves `fq_` identifiers and rejects caller-supplied placeholders. Use explicit aliases on base memory tables for extension calls. Input is limited to 32,768 characters. By default the reader raises on more than 1,000 rows and checks a two-second SQLite execution budget via a progress handler. This is a cooperative limit and excludes embedding time. Read-only access still exposes all allowed tables, including raw logs.
