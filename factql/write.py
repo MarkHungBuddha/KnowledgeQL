@@ -29,6 +29,9 @@ CREATE TABLE IF NOT EXISTS memory_reviews (
 def create_database(path: Path, theme: str) -> dict:
     if not theme.strip():
         raise ValueError("Expected a theme")
+    with closing(sqlite3.connect(":memory:")) as probe:
+        load_vec(probe)
+        probe.execute("CREATE VIRTUAL TABLE probe USING fts5(content, tokenize='trigram')")
     path.touch(mode=0o600, exist_ok=False)
     with closing(sqlite3.connect(path)) as db, db:
         initialize(db, LocalE5.dimensions)

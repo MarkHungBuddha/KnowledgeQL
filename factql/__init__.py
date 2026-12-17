@@ -7,6 +7,9 @@ import sqlite_vec
 
 
 def load_vec(db: sqlite3.Connection) -> None:
+    if not hasattr(db, "enable_load_extension"):
+        raise ValueError("SQLite extension loading is unavailable. Use a Python build with "
+                         "--enable-loadable-sqlite-extensions, e.g. uv-managed CPython.")
     db.enable_load_extension(True)
     try:
         sqlite_vec.load(db)
