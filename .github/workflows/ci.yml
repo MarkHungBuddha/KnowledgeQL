@@ -35,7 +35,7 @@ jobs:
       - name: Use extension-enabled CPython on macOS
         if: runner.os == 'macOS'
         run: |
-          python -m pip install uv
+          python -m pip install uv==0.13.17
           uv venv --managed-python --python ${{ matrix.python }} --seed .venv
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - run: python -m pip install .

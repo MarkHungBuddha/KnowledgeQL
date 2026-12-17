@@ -1,5 +1,7 @@
 # FactQL
 
+[MIT License](LICENSE) · [Release checks and security](docs/validation.md) · [CI](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+
 English · [繁體中文](README.zh-TW.md)
 
 FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
@@ -14,7 +16,7 @@ Use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After crea
 python -m venv .venv
 ```
 
-Run `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
+On macOS, use `uv venv --managed-python --python 3.14 --seed .venv` instead of the command above if your Python lacks SQLite extension support. Run `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
 
 ```sh
 python -m pip install -e .
@@ -141,7 +143,7 @@ print(transpile(sql, model).sql)
 print(query_memory("demo.db", sql, model))
 ```
 
-[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. FactQL normalizes vectors before binding. Use the same model for indexing and search. Rebuild after adding or editing memories, or switching models. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. FactQL normalizes vectors before binding. Use the same model for indexing and search. Approval updates the index automatically. Rebuild after direct table edits or model changes. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
 
 `transpile` returns SQL and bound parameters for inspection. `query_memory` compiles its input independently and returns tuples. Omit the encoder for queries without SEMANTIC_MATCH. To use another local encoder, implement `dimensions`, `query(text)` and `passage(text)` as in [Encoder](factql/embedding.py).
 
@@ -149,6 +151,7 @@ print(query_memory("demo.db", sql, model))
 
 Agents should start with `current_memories`. This view includes ACTIVE memories within their validity window, including open proposals. Filter by type for confirmed decisions. Use `memories` for audits and historical queries across all versions.
 
+<!-- example:entries -->
 ```sql
 SELECT id, content FROM current_memories WHERE type = 'DECISION';
 SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
@@ -175,17 +178,19 @@ If distributing a single executable becomes a priority, evaluate Go with the [CG
 
 ## v0.1 query syntax
 
-Use extension functions as top-level WHERE predicates joined by AND. Qualify columns with aliases and pass arguments by position. The rewriter validates column origins, literal types and ranges, rejects ambiguous references and allocates distinct parameter and CTE names. Each pair shows FactQL followed by SQLite.
+Use extension predicates at the top level of WHERE joined by AND. SEMANTIC_MATCH also supports descending sort order. Qualify columns with aliases and pass arguments by position. The rewriter validates column origins, literal types and ranges, rejects ambiguous references and allocates distinct parameter and CTE names. Each pair shows FactQL followed by SQLite.
 
 ### 1. Semantic similarity
 
 With two arguments, return every match above the threshold. Embed the query once and bind it to `:q`. Use nonzero vectors from the same model and dimension as the index. Similarity equals one minus cosine distance and ranges from −1 to 1. Memories without vectors cannot match.
 
+<!-- example:exact -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, 'database') > 0.8;
 ```
 
+<!-- example:exact-sql -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND m.id IN (
@@ -196,11 +201,13 @@ WHERE m.type = 'DECISION' AND m.id IN (
 
 The optional third argument k limits candidates to the nearest k vectors globally (range 1–100). Declare `distance_metric=cosine` on the vector column. Outer filters apply after KNN. If the nearest 20 entries are proposals and the 21st is a qualifying decision, this query returns no rows. Use an outer ORDER BY to specify result order.
 
+<!-- example:knn -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, 'database', 20) > 0.8;
 ```
 
+<!-- example:knn-sql -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND m.id IN (
@@ -209,15 +216,26 @@ WHERE m.type = 'DECISION' AND m.id IN (
 );
 ```
 
+For the five closest **eligible** decisions, filter first and rank the remaining rows. This computes exact cosine scores for indexed candidates and can cost more than global KNN. Use an explicit alias and DESC on ungrouped rows without DISTINCT. Missing vectors are excluded. Use a secondary key for ties.
+
+<!-- example:rank -->
+```sql
+SELECT m.id FROM current_memories AS m
+WHERE m.type = 'DECISION'
+ORDER BY SEMANTIC_MATCH(m.content, 'database') DESC, m.id LIMIT 5;
+```
+
 ### 2. Validity at a point in time
 
 VALID_AT avoids ambiguity with AS aliases in FROM. Convert midnight UTC on the given date to Unix seconds and bind it to `:t`. Timestamps use Unix seconds. Intervals include the start and exclude the end. A NULL end is open-ended. Omitting this predicate on `memories` keeps all versions.
 
+<!-- example:valid -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01');
 ```
 
+<!-- example:valid-sql -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.valid_from <= :t AND (m.valid_to IS NULL OR :t < m.valid_to);
@@ -229,11 +247,13 @@ Historical queries must avoid an implicit `status = 'ACTIVE'` filter because a d
 
 IN_RELATED_GROUPS takes the group column, starting group, edge type and hop limit (range 0–4). Follow outgoing HARD_CONSTRAINT edges from group 7 for up to two hops, including the starting group. Other WHERE conditions still apply.
 
+<!-- example:groups -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE IN_RELATED_GROUPS(m.group_id, 7, 'HARD_CONSTRAINT', 2);
 ```
 
+<!-- example:groups-sql -->
 ```sql
 WITH RECURSIVE fq_groups(id, depth) AS (
   SELECT :seed, 0

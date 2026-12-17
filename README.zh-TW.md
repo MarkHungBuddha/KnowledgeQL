@@ -1,5 +1,7 @@
 # FactQL
 
+[MIT 授權](LICENSE) · [發布前驗收與安全性審查](docs/validation.zh-TW.md) · [CI](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+
 [English](README.md) · 繁體中文
 
 FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
@@ -14,7 +16,7 @@ Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢
 python -m venv .venv
 ```
 
-在 Windows PowerShell 執行 `.\.venv\Scripts\Activate.ps1`，在 macOS 或 Linux 執行 `source .venv/bin/activate`。
+若 macOS 的 Python 無法載入 SQLite 擴充套件，請改用 `uv venv --managed-python --python 3.14 --seed .venv` 建立虛擬環境。啟用環境時，在 Windows PowerShell 執行 `.\.venv\Scripts\Activate.ps1`，在 macOS 或 Linux 執行 `source .venv/bin/activate`。
 
 ```sh
 python -m pip install -e .
@@ -23,7 +25,7 @@ python -m unittest discover -s tests -v
 
 ## 試用 CLI
 
-請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。這組資料不需要設定 `FACTQL_E5_DIR`。
+請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。試用這組資料時，若已設定 `FACTQL_E5_DIR`，請先取消設定。
 
 ```sh
 python -c "import sqlite3, pathlib, factql; db = sqlite3.connect('sample.db'); factql.initialize(db, 2); db.executescript(pathlib.Path('tests/sample.sql').read_text(encoding='utf8')); db.close()"
@@ -65,7 +67,7 @@ factql --db team.db review 1
 | DUPLICATE | 將新證據連回原有記憶，保留原內容 |
 | SUPERSEDE | 結束舊版本，讓指向舊版的新記憶在同一秒生效 |
 
-FactQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。若有任何一筆不正確，請執行 `factql --db team.db reject 1` 後重新匯入。核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
+FactQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。以下指令中的 `1` 都要換成實際審核編號。若有任何一筆不正確，請執行 `factql --db team.db reject 1` 後重新匯入。核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
 
 ```sh
 factql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
@@ -73,11 +75,11 @@ factql --db team.db query "SELECT id, content FROM current_memories WHERE type =
 factql --db team.db evidence 1
 ```
 
-程式會在取得寫入鎖前先算好向量，再於 BEGIN IMMEDIATE 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、向量和審核狀態會在同一筆交易中寫入。任何一步失敗都會回滾。若整批只新增證據，可省略模型。查證時請使用核准後回傳的記憶編號。
+程式會在取得寫入鎖前先算好向量，再於 BEGIN IMMEDIATE 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、向量和審核狀態會在同一筆交易中寫入。任一步驟失敗，整筆交易都會復原。若整批只新增證據，可省略模型。查證時請使用核准後回傳的記憶編號。
 
 待審和已退回的草稿會以明文保存在 `memory_reviews` 供稽核，查詢介面不開放讀取。摘要用來核對審核內容，無法驗證審核者身分。請限制資料庫檔案的存取權限。
 
-若要測試完整的本機流程，請設定環境變數 `FACTQL_E5_DIR=.venv/e5`、`FACTQL_LLM_PORT=8080` 和 `FACTQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查回滾。
+若要測試完整的本機流程，請設定環境變數 `FACTQL_E5_DIR=.venv/e5`、`FACTQL_LLM_PORT=8080` 和 `FACTQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
 
 ## MCP 伺服器
 
@@ -141,7 +143,7 @@ print(transpile(sql, model).sql)
 print(query_memory("demo.db", sql, model))
 ```
 
-[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。FactQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。新增或修改記憶、切換模型後，請重建索引。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。FactQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。透過 CLI 核准新增記憶時會同步更新索引。若直接修改資料表或更換模型，請重建索引。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
 
 `transpile` 會回傳 SQL 和綁定參數，方便檢查。`query_memory` 會自行轉譯輸入，回傳由 tuple 組成的清單。沒有使用 SEMANTIC_MATCH 時可省略模型。若要換成本機其他模型，請依照 [Encoder](factql/embedding.py) 實作 `dimensions`、`query(text)` 和 `passage(text)`。
 
@@ -149,6 +151,7 @@ print(query_memory("demo.db", sql, model))
 
 Agent 平常查 `current_memories`。這個檢視表只列出狀態為 ACTIVE 且目前有效的記憶，可能包含提案。只看已拍板的決策時，請指定類型。查歷史或稽核時，直接查 `memories` 就能看到所有版本。
 
+<!-- example:entries -->
 ```sql
 SELECT id, content FROM current_memories WHERE type = 'DECISION';
 SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
@@ -175,17 +178,19 @@ SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 
 ## v0.1 查詢規格
 
-擴充函式只放在 WHERE 的頂層 AND 條件中。欄位須帶資料表別名，函式參數按位置填寫。轉譯器驗證欄位來源、常值型別與範圍，再產生不會與原查詢重名的參數和 CTE。無法判定來源就拒絕查詢。下列每組先列 FactQL，再列 SQLite。
+篩選用的擴充函式放在 WHERE 的頂層 AND 條件中。SEMANTIC_MATCH 也可用於降冪排序。欄位須帶資料表別名，函式參數按位置填寫。轉譯器驗證欄位來源、常值型別與範圍，再產生不會與原查詢重名的參數和 CTE。無法判定來源就拒絕查詢。下列每組先列 FactQL，再列 SQLite。
 
 ### 1. 語意相似度
 
 兩個參數表示查出所有超過門檻的記憶。查詢文字只做一次向量化，結果綁定為 `:q`。向量須非零，模型與維度須與索引一致。相似度為 1 減去餘弦距離，範圍為 −1 到 1。缺少向量的記憶不會命中。
 
+<!-- example:exact -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, '資料庫') > 0.8;
 ```
 
+<!-- example:exact-sql -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND m.id IN (
@@ -196,11 +201,13 @@ WHERE m.type = 'DECISION' AND m.id IN (
 
 需要限制候選筆數時，第三個參數 k 指定全庫最近的 k 筆，範圍為 1 至 100。向量表須宣告 `distance_metric=cosine`。外層條件在 KNN 之後才套用。即使第 21 筆是符合門檻的決策，前 20 筆都是提案時，以下查詢仍會回傳空集合。外層排序須另寫 ORDER BY。
 
+<!-- example:knn -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, '資料庫', 20) > 0.8;
 ```
 
+<!-- example:knn-sql -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.type = 'DECISION' AND m.id IN (
@@ -209,15 +216,26 @@ WHERE m.type = 'DECISION' AND m.id IN (
 );
 ```
 
+若要找出**符合條件的決策**中最相近的五筆，可先篩選再排序。這會逐筆計算候選向量的餘弦相似度，成本可能高於全庫 KNN。請指定別名和 DESC，勿搭配聚合、分組或 DISTINCT。缺少向量的記憶會被排除。同分時可用第二個排序欄位決定順序。
+
+<!-- example:rank -->
+```sql
+SELECT m.id FROM current_memories AS m
+WHERE m.type = 'DECISION'
+ORDER BY SEMANTIC_MATCH(m.content, '資料庫') DESC, m.id LIMIT 5;
+```
+
 ### 2. 指定生效時間
 
 用 VALID_AT 避開 FROM 後的 AS 別名語法。日期先按 UTC 零時解讀，轉為 Unix 秒綁定至 `:t`。時間欄位也存 Unix 秒。生效區間含起點、不含終點，NULL 終點代表仍有效。在 `memories` 上省略函式時保留所有版本。
 
+<!-- example:valid -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01');
 ```
 
+<!-- example:valid-sql -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE m.valid_from <= :t AND (m.valid_to IS NULL OR :t < m.valid_to);
@@ -229,11 +247,13 @@ WHERE m.valid_from <= :t AND (m.valid_to IS NULL OR :t < m.valid_to);
 
 IN_RELATED_GROUPS 依序接受記憶的群組欄位、起始群組、關係類型與跳數。從第 7 組沿 HARD_CONSTRAINT 出邊走最多兩跳，包含起點。跳數限 0 至 4。函式只擴大群組範圍，其他 WHERE 條件仍適用。
 
+<!-- example:groups -->
 ```sql
 SELECT m.id FROM memories AS m
 WHERE IN_RELATED_GROUPS(m.group_id, 7, 'HARD_CONSTRAINT', 2);
 ```
 
+<!-- example:groups-sql -->
 ```sql
 WITH RECURSIVE fq_groups(id, depth) AS (
   SELECT :seed, 0

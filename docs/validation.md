@@ -1,0 +1,53 @@
+# FactQL v0.1.0 release checks
+
+English · [繁體中文](validation.zh-TW.md) · [Setup](../README.md) · [CI runs](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+
+## Test matrix
+
+The [workflow](../.github/workflows/ci.yml) runs on main pushes, pull requests and manual dispatch. It tests CPython 3.12 and 3.14 on Ubuntu, Windows and macOS. Each combination installs the package, checks dependencies, runs the default suite (including CLI and MCP subprocesses), then initializes and queries the installed package outside the checkout. macOS uses uv-managed Python because some CPython builds omit SQLite extension loading. The Linux retrieval job also runs the E5 tests. The local LLM checks require a separately started server and run outside CI.
+
+From a clean checkout follow the [installation steps](../README.md), then run:
+
+```sh
+python -m pip check
+python -m unittest discover -s tests -v
+python -m pip install build
+python -m build
+```
+
+Inspect the wheel for `factql/schema.sql`, the `factql` console entry point and the [MIT license](../LICENSE). Check the source distribution for the bilingual documentation, sample SQL and benchmark. Model weights stay outside both artifacts and have their own licenses.
+
+## Retrieval baseline
+
+Use the pinned [multilingual E5 Small](https://huggingface.co/Xenova/multilingual-e5-small) files from the setup guide. Run from the project root.
+
+```sh
+python -m benchmarks.retrieval .venv/e5 --min-hits-at-5 20
+```
+
+The [synthetic corpus](../benchmarks/retrieval.py) pairs 12 current decisions with 6 proposals and 6 superseded versions. Each decision has an English and a Traditional Chinese question. A hit means the single expected ID appears among the first k candidates. Counts below are from a local Windows CPU run with the quantized model.
+
+| Questions | Global KNN @1 / @3 / @5 | Filter first @1 / @3 / @5 |
+| --- | --- | --- |
+| English (12) | 4 / 8 / 8 | 8 / 8 / 11 |
+| Traditional Chinese (12) | 3 / 7 / 10 | 7 / 10 / 10 |
+| All (24) | 7 / 15 / 18 | 15 / 18 / 21 |
+
+Global KNN takes k neighbors before applying status and type filters. In 15 cases the nearest item was ineligible. For eligible decisions use `ORDER BY SEMANTIC_MATCH(m.content, 'database') DESC, m.id LIMIT 5` after filtering. It scores all eligible indexed rows and can cost more. Three filtered misses at five remain (English case 1, Chinese cases 7 and 8). The CI floor is 20 filtered hits out of 24. This small regression fixture does not measure production accuracy, latency or LLM extraction quality.
+
+## Security review
+
+- The trusted boundary includes the database, local model files, CLI operator and MCP client. Restrict access to the database directory and its sidecar files. New CLI databases request owner-only permissions on POSIX. Existing files and Windows ACLs are unchanged. Original text and rejected drafts remain in plaintext.
+- The reader limits SQL to 32,768 characters, projections to 128 columns and accumulated result values to 4 MiB before JSON encoding. Text counts as UTF-8, BLOBs by length, other cells as eight bytes. The default row cap is 1,000. SQLite's cooperative time limit excludes parsing and inference. The service is intended for trusted local use.
+- Import checks the 64 KiB limit before stripping a UTF-8 BOM. Approval preserves predecessor ID zero, verifies the reviewed digest and snapshot and updates evidence and indexes atomically. Reviewers must check source meaning. The digest does not authenticate the operator.
+- CI uses read-only repository permissions, pinned checkout and Python setup commits, pip-audit on the local-model dependency set and Bandit on the package and downloader (high severity blocks CI). Manual review of medium findings covered SQL assembled from fixed table names or generated placeholders and a fixed HTTPS model URL with SHA-256 verification. Raw extension arguments are bound separately. Scanners cannot exclude unknown defects.
+
+Reproduce the scans in a separate environment:
+
+```sh
+python -m pip install pip-audit==2.10.1 bandit==1.9.4
+pip-audit -r requirements-local.txt
+bandit -r factql scripts
+```
+
+The last command includes medium findings and may exit nonzero. Review each finding before release. Do not include real memory text, database files or model credentials in public reports.

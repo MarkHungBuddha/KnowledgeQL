@@ -58,17 +58,21 @@ class StorageTests(unittest.TestCase):
         self.db.execute("PRAGMA query_only=ON")
         for name in ("README.md", "README.zh-TW.md"):
             with self.subTest(name=name):
-                blocks = re.findall(r"```sql\n(.*?)```", (ROOT / name).read_text("utf-8"), re.S)
-                self.assertEqual(len(blocks), 9)
-                current, history, _ = blocks[0].split(";")
+                blocks = dict(re.findall(r"<!-- example:([\w-]+) -->\n```sql\n(.*?)```",
+                                         (ROOT / name).read_text("utf-8"), re.S))
+                current, history, _ = blocks["entries"].split(";")
                 self.assertEqual(self.db.execute(current).fetchall(), [(2, "SQLite")])
                 self.assertEqual(len(self.db.execute(history).fetchall()), 23)
                 encoder = Mock(dimensions=2)
                 encoder.query.return_value = [1, 0]
-                results = [[2], [], list(range(2, 24)), list(range(1, 24))]
-                for factql, query, expected in zip(blocks[1::2], blocks[2::2], results, strict=True):
-                    plan = transpile(factql, encoder)
+                results = {"exact": [2], "knn": [], "valid": list(range(2, 24)),
+                           "groups": list(range(1, 24))}
+                for label, expected in results.items():
+                    plan = transpile(blocks[label], encoder)
+                    query = blocks[label + "-sql"]
                     self.assertEqual(sorted(r[0] for r in self.db.execute(plan.sql, plan.params)), expected)
                     self.assertEqual(sorted(r[0] for r in self.db.execute(query, params)), expected)
-                before = self.db.execute(blocks[6], dict(t=params["t"] - 1))
+                plan = transpile(blocks["rank"], encoder)
+                self.assertEqual(self.db.execute(plan.sql, plan.params).fetchall(), [(2,)])
+                before = self.db.execute(blocks["valid-sql"], dict(t=params["t"] - 1))
                 self.assertIn((1,), before.fetchall())
