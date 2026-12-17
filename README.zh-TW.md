@@ -4,6 +4,8 @@
 
 [English](README.md) · 繁體中文
 
+**[Codex、Claude Code、GitHub Copilot 與 Grok Build 快速上手](docs/quickstart.zh-TW.md)** · 免下載模型，先用範例查詢決策、核對原文。
+
 FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
 
 Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或四個唯讀 MCP 工具執行。預設測試使用固定向量。

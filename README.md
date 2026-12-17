@@ -4,6 +4,8 @@
 
 English · [繁體中文](README.zh-TW.md)
 
+**[Quick start for Codex, Claude Code, GitHub Copilot and Grok Build](docs/quickstart.md)** · Try a sample decision and verify its source without downloading a model.
+
 FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
 
 Phase 3 adds local extraction, review and transactional updates to the SQLite query engine. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
