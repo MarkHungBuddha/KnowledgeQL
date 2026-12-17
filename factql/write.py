@@ -11,7 +11,7 @@ import time
 from unicodedata import normalize
 
 from . import initialize, load_vec
-from .embedding import Encoder, vector
+from .embedding import Encoder, LocalE5, vector
 from .extraction import Claim, extract
 
 REVIEWS = """
@@ -29,12 +29,12 @@ CREATE TABLE IF NOT EXISTS memory_reviews (
 def create_database(path: Path, theme: str) -> dict:
     if not theme.strip():
         raise ValueError("Expected a theme")
-    path.touch(exist_ok=False)
+    path.touch(mode=0o600, exist_ok=False)
     with closing(sqlite3.connect(path)) as db, db:
-        initialize(db, 384)
+        initialize(db, LocalE5.dimensions)
         db.execute("INSERT INTO themes VALUES (1, ?)", (theme.strip(),))
         db.execute(REVIEWS)
-    return {"group_id": 1, "dimensions": 384}
+    return {"group_id": 1, "dimensions": LocalE5.dimensions}
 
 
 @contextmanager
@@ -117,8 +117,11 @@ def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]
 
 def stage(path: Path, file: Path, group: int, model: str, port: int) -> dict:
     with file.open("rb") as stream:
-        source = stream.read(65537).decode("utf-8-sig")
-    if not source.strip() or "\x00" in source or len(source.encode()) > 65536:
+        data = stream.read(65537)
+    if len(data) > 65536:
+        raise ValueError("Source exceeds 64 KiB including any UTF-8 BOM")
+    source = data.decode("utf-8-sig")
+    if not source.strip() or "\x00" in source:
         raise ValueError("Expected nonempty UTF-8 text up to 64 KiB")
     now = int(time.time())
     with _connect(path) as db:
@@ -208,10 +211,11 @@ def approve(path: Path, review_id: int, digest: str, encoder: Encoder | None) ->
                 if not cursor.rowcount:
                     raise ValueError("Replacement must start after the previous version")
             if blob is not None:
+                predecessor = key if item["action"] == "SUPERSEDE" else None
                 key = db.execute("""
                     INSERT INTO memories(content,type,status,supersedes_id,valid_from,group_id)
                     VALUES (?,?,'ACTIVE',?,?,?)
-                """, (item["content"], item["type"], key or None, now, group)).lastrowid
+                """, (item["content"], item["type"], predecessor, now, group)).lastrowid
                 db.execute("INSERT INTO memories_vec(rowid,embedding) VALUES (?,?)", (key, blob))
             db.execute("INSERT INTO memory_episode_links VALUES (?,?)", (key, episode))
             ids.append(key)

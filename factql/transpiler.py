@@ -9,6 +9,7 @@ from sqlglot import exp
 
 from .embedding import Encoder, vector
 
+MAX_SQL_CHARS = 32768
 TABLES = {"memories", "current_memories", "episodes", "raw_logs", "memory_episode_links",
           "themes", "theme_edges", "memories_fts", "memories_vec"}
 EXTENSIONS = {"semantic_match", "valid_at", "in_related_groups"}
@@ -103,7 +104,7 @@ def parse(sql):
 
 def compile_query(sql: str) -> tuple[Plan, dict[str, str]]:
     """Validate and rewrite SQL, leaving query vectors unbound for inspection."""
-    if len(sql) > 32768 or "\x00" in sql:
+    if len(sql) > MAX_SQL_CHARS or "\x00" in sql:
         raise ValueError("Invalid SQL input")
     tree = parse(sql)
     validate(tree)

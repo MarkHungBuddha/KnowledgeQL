@@ -9,6 +9,7 @@ import typer
 
 from .embedding import LocalE5
 from .service import FactQL
+from .transpiler import MAX_SQL_CHARS
 from . import write
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False,
@@ -49,7 +50,7 @@ def sql_input(sql: str) -> str:
     try:
         # Read at most one character beyond the query limit.
         sys.stdin.reconfigure(encoding="utf-8-sig", errors="strict")
-        return sys.stdin.read(32769)
+        return sys.stdin.read(MAX_SQL_CHARS + 1)
     except UnicodeDecodeError as exc:
         raise typer.BadParameter("Expected UTF-8 SQL on stdin") from exc
 

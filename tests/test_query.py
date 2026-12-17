@@ -122,6 +122,14 @@ class QueryTests(unittest.TestCase):
             self.db.execute("DELETE FROM memories")
         self.assertEqual(self.read("SELECT count(*) FROM memories"), [(4,)])
 
+    def test_result_byte_budget(self):
+        with self.db:
+            self.db.execute("INSERT INTO raw_logs VALUES(9,?,0)", ("資" * 200000,))
+        with self.assertRaisesRegex(ValueError, "4 MiB"):
+            self.read("SELECT r.content FROM raw_logs r CROSS JOIN memories m "
+                      "CROSS JOIN themes t WHERE r.id=9")
+        self.assertEqual(self.read("SELECT length(content) FROM raw_logs WHERE id=9"), [(200000,)])
+
     def test_index_rollback(self):
         rebuild_index(self.db, self.encoder)
         self.encoder.passage = lambda _: [0, 0]

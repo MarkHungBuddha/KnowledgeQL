@@ -130,6 +130,29 @@ class WriteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write.stage(self.path, self.file, 7, "test", 8080)
 
+    def test_bom_counts_towards_size_limit(self):
+        self.file.write_bytes(b"\xef\xbb\xbf" + b"x" * 65534)
+        with patch("factql.write.extract") as llm, self.assertRaisesRegex(ValueError, "64 KiB"):
+            write.stage(self.path, self.file, 7, "test", 8080)
+        llm.assert_not_called()
+
+    def test_private_database_and_no_overwrite(self):
+        new = self.path.with_name("private.db")
+        write.create_database(new, "Test")
+        if os.name == "posix":
+            self.assertEqual(new.stat().st_mode & 0o077, 0)
+        with self.assertRaises(FileExistsError):
+            write.create_database(new, "Other")
+
+    def test_zero_predecessor_id(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            load_vec(db)
+            db.execute("INSERT INTO memories VALUES (0,'previous','RULE','ACTIVE',NULL,0,NULL,7)")
+        result = self.approve(self.stage(claim("updated", "SUPERSEDE", 0, "RULE")))
+        rows = self.service.query_memory("SELECT supersedes_id FROM memories WHERE content='updated'")
+        self.assertEqual(rows["rows"], [[0]])
+        self.assertEqual(result["state"], "APPROVED")
+
     def test_approval_rechecks_after_embedding(self):
         draft = self.stage(claim("new"))
         encoder = Fixed()

@@ -9,6 +9,8 @@ from . import load_vec
 from .embedding import Encoder
 from .transpiler import FUNCTIONS, TABLES, Plan, transpile
 
+RESULT_BYTES = 4 * 1024 * 1024
+
 
 def authorize(action, first, second, database, source):
     allowed = action in {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE}
@@ -32,6 +34,8 @@ def read_connection(path: str | Path, timeout: float = 2.0):
         for table in ("memories_vec", "memories_fts"):
             db.execute(f"SELECT rowid FROM {table} LIMIT 0")
         db.set_authorizer(authorize)
+        db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, RESULT_BYTES)
+        db.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, 128)
         deadline = time.monotonic() + timeout
         db.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
         yield db
@@ -42,9 +46,19 @@ def _execute(path: str | Path, plan: Plan, *, max_rows: int = 1000, timeout: flo
         raise ValueError("Invalid query budget")
     with read_connection(path, timeout) as db:
         cursor = db.execute(plan.sql, plan.params)
-        rows = cursor.fetchmany(max_rows + 1)
-        if len(rows) > max_rows:
-            raise ValueError("Too many results; narrow the query or add LIMIT")
+        rows = []
+        remaining = RESULT_BYTES
+        for row in cursor:
+            if len(rows) >= max_rows:
+                raise ValueError("Too many results; narrow the query or add LIMIT")
+            for value in row:
+                if isinstance(value, str):
+                    remaining -= len(value.encode("utf-8"))
+                else:
+                    remaining -= len(value) if isinstance(value, bytes) else 8
+            if remaining < 0:
+                raise ValueError("Result exceeds 4 MiB; narrow the query")
+            rows.append(row)
         return [col[0] for col in cursor.description], rows
 
 
