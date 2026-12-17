@@ -10,6 +10,19 @@ FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決�
 
 Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或四個唯讀 MCP 工具執行。預設測試使用固定向量。
 
+## 安裝 v0.1.0
+
+**請勿執行 `pip install factql`。** [PyPI 上的同名套件](https://pypi.org/project/factql/) 是另一個專案的 API 用戶端。請建立並啟用新的 Python 3.12 以上虛擬環境，安裝已核對雜湊值的 GitHub 發行檔。在原始碼目錄外執行以下指令，並確認 `demo.db` 尚未建立。
+
+```sh
+python -m pip install "https://github.com/MarkHungBuddha/FactQL/releases/download/v0.1.0/factql-0.1.0-py3-none-any.whl#sha256=f882e5edca153903cfb523a145ccefcdde4287c961cd3c60f260a1541a0ddf24"
+python -m pip check
+factql --db demo.db init
+factql --db demo.db query "SELECT count(*) FROM current_memories"
+```
+
+新資料庫的記憶筆數應為 0。若要使用範例資料，請參考[快速上手指南](docs/quickstart.zh-TW.md)。wheel 不含儲存庫裡的測試資料。若 macOS 上的 SQLite 無法載入擴充套件，請改用 uv 管理的 Python。
+
 ## 在本機執行測試
 
 請使用 Python 3.12 以上版本，確認 SQLite 支援 FTS5 和載入擴充套件。建立虛擬環境後，依作業系統執行對應的啟用指令。

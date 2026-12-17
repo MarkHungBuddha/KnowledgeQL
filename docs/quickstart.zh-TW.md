@@ -6,6 +6,8 @@
 
 ## 1. 建立範例資料庫
 
+**請勿執行 `pip install factql`。** [PyPI 上的同名套件](https://pypi.org/project/factql/) 屬於另一個專案。以下步驟會從本機原始碼執行 `pip install -e .`，方便使用範例 SQL。若只需要 CLI，可在獨立環境中[安裝 GitHub 發行檔](../README.zh-TW.md#安裝-v010)。
+
 下載專案。若已有 FactQL，直接進入專案根目錄即可。選擇對應平台的指令，用新的虛擬環境操作，並在同一個終端機完成第二步。建立資料庫的指令不會覆寫既有的 `agent-demo.db`。
 
 ```sh

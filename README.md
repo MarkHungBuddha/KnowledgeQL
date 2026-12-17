@@ -10,6 +10,19 @@ FactQL lets people and AI agents query memory with SQL. To find out which databa
 
 Phase 3 adds local extraction, review and transactional updates to the SQLite query engine. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
 
+## Install v0.1.0
+
+**Do not run `pip install factql`.** The [PyPI project with that name](https://pypi.org/project/factql/) is a different API client. Use a fresh Python 3.12+ environment, activate it and install this project's verified GitHub release. Run the smoke test from outside the source checkout, with a new database path.
+
+```sh
+python -m pip install "https://github.com/MarkHungBuddha/FactQL/releases/download/v0.1.0/factql-0.1.0-py3-none-any.whl#sha256=f882e5edca153903cfb523a145ccefcdde4287c961cd3c60f260a1541a0ddf24"
+python -m pip check
+factql --db demo.db init
+factql --db demo.db query "SELECT count(*) FROM current_memories"
+```
+
+The count should be zero. For a populated example, see the [agent quick start](docs/quickstart.md). The wheel does not include the repository's test fixtures. On macOS use uv-managed Python if SQLite cannot load extensions.
+
 ## Run the tests locally
 
 Use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After creating the virtual environment, run the activation command for your platform.

@@ -6,6 +6,8 @@ English · [繁體中文](quickstart.zh-TW.md) · [README](../README.md)
 
 ## 1. Prepare the demo once
 
+**Avoid `pip install factql`.** The [similarly named PyPI project](https://pypi.org/project/factql/) is unrelated. These steps install the local checkout with `pip install -e .` so the sample SQL is available. If you only need the CLI, [install the GitHub wheel](../README.md#install-v010) in a separate environment.
+
 Clone the repository or open your existing checkout. Choose one platform and use the same terminal through step 2. Use a fresh virtual environment. The database creation command refuses to overwrite `agent-demo.db`.
 
 ```sh
