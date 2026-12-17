@@ -9,20 +9,23 @@ import typer
 
 from .embedding import LocalE5
 from .service import FactQL
+from . import write
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False,
-                  help="Read a local FactQL database or serve it over MCP stdio.")
+                  help="Query and review local memory, or serve read-only MCP tools.")
 
 
 @app.callback()
 def configure(ctx: typer.Context,
-              db: Path = typer.Option(..., "--db", envvar="FACTQL_DB", exists=True,
+              db: Path = typer.Option(..., "--db", envvar="FACTQL_DB",
                                       dir_okay=False, resolve_path=True),
               model: Path | None = typer.Option(None, "--model", envvar="FACTQL_E5_DIR",
                                                 file_okay=False)):
     """Set the database and optional local E5 directory before the command."""
+    if ctx.invoked_subcommand != "init" and not db.is_file():
+        raise typer.BadParameter("Database file does not exist", param_hint="--db")
     encoder = None
-    if model is not None and ctx.invoked_subcommand in {"query", "serve", "schema"}:
+    if model is not None and ctx.invoked_subcommand in {"query", "serve", "schema", "approve"}:
         try:
             encoder = LocalE5(model)
         except Exception as exc:
@@ -35,7 +38,7 @@ def emit(method, *args):
         result = method(*args)
         payload = json.dumps(result, allow_nan=False, ensure_ascii=False)
         sys.stdout.buffer.write((payload + "\n").encode("utf8"))
-    except (ValueError, sqlite3.Error) as exc:
+    except (ValueError, sqlite3.Error, OSError, OverflowError) as exc:
         typer.echo(f"FactQL: {exc}", err=True)
         raise typer.Exit(1) from exc
 
@@ -73,6 +76,37 @@ def explain(ctx: typer.Context, sql: str):
 def evidence(ctx: typer.Context, memory_id: int):
     """Return linked episodes and raw logs."""
     emit(ctx.obj.get_evidence, memory_id)
+
+
+@app.command()
+def init(ctx: typer.Context, theme: str = "General"):
+    """Create a new database with one theme and a 384-dimensional vector index."""
+    emit(write.create_database, ctx.obj.path, theme)
+
+
+@app.command("import")
+def import_file(ctx: typer.Context, file: Path, llm: str = typer.Option(...),
+                group: int = 1, port: int = 8080):
+    """Stage a UTF-8 document using a local chat server. No memory is published."""
+    emit(write.stage, ctx.obj.path, file, group, llm, port)
+
+
+@app.command()
+def review(ctx: typer.Context, review_id: int | None = typer.Argument(None)):
+    """List pending IDs or show one source, diff and approval digest."""
+    emit(write.review, ctx.obj.path, review_id)
+
+
+@app.command()
+def approve(ctx: typer.Context, review_id: int, digest: str = typer.Option(...)):
+    """Commit the exact reviewed batch using its SHA-256 digest."""
+    emit(write.approve, ctx.obj.path, review_id, digest, ctx.obj.encoder)
+
+
+@app.command()
+def reject(ctx: typer.Context, review_id: int):
+    """Close a pending review without publishing any memories."""
+    emit(write.reject, ctx.obj.path, review_id)
 
 
 @app.command()

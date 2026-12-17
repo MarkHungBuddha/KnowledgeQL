@@ -4,7 +4,7 @@
 
 FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
 
-Phase 2 可透過 Python、CLI 和四個 MCP 工具查詢 SQLite 記憶資料庫，也能搭配本機多語言模型。預設測試使用固定向量。
+Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或四個唯讀 MCP 工具執行。預設測試使用固定向量。
 
 ## 在本機執行測試
 
@@ -34,6 +34,50 @@ factql --db sample.db evidence 2
 ```
 
 查詢會回傳 `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`。也可以用 `python -m factql` 取代 `factql`。共用選項要放在子指令之前。可用環境變數 `FACTQL_DB` 取代 `--db`。若要從標準輸入讀取 UTF-8 SQL，請在 query 或 explain 後面加上 `-`。成功時輸出 JSON，失敗時會將錯誤訊息寫入標準錯誤輸出，並回傳非零結束碼。
+
+## 匯入與審核記憶
+
+只有本機 CLI 提供寫入指令，四個 MCP 工具維持唯讀。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。FactQL 會將原文和**所選群組目前有效的全部記憶**送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+
+若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
+
+```sh
+llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
+```
+
+在專案根目錄執行以下指令。請確認兩個檔案都尚未建立。新資料庫會建立群組 1 和 384 維索引。既有 FactQL 資料庫會在首次成功匯入時新增審核表，請指定現有群組和相容的向量模型。
+
+```sh
+python -m pip install -r requirements-local.txt
+python scripts/download_e5.py
+factql --db team.db init --theme Storage
+python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
+factql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
+factql --db team.db review
+factql --db team.db review 1
+```
+
+每次匯入一份非空白的 UTF-8 文件或對話紀錄，上限 64 KiB，最多拆成 32 筆記憶。原文和既有記憶加總後須能放進模型的上下文。請核對審核編號、原文、逐字引文、類型、目標編號、舊值和逐行差異。引文能確認文字出處，主張是否符合原意仍要人工判斷。
+
+| 動作 | 核准後的變更 |
+| --- | --- |
+| ADD | 新增有效記憶及其向量 |
+| DUPLICATE | 將新證據連回原有記憶，保留原內容 |
+| SUPERSEDE | 結束舊版本，讓指向舊版的新記憶在同一秒生效 |
+
+FactQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。若有任何一筆不正確，請執行 `factql --db team.db reject 1` 後重新匯入。核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
+
+```sh
+factql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
+factql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+factql --db team.db evidence 1
+```
+
+程式會在取得寫入鎖前先算好向量，再於 BEGIN IMMEDIATE 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、向量和審核狀態會在同一筆交易中寫入。任何一步失敗都會回滾。若整批只新增證據，可省略模型。查證時請使用核准後回傳的記憶編號。
+
+待審和已退回的草稿會以明文保存在 `memory_reviews` 供稽核，查詢介面不開放讀取。摘要用來核對審核內容，無法驗證審核者身分。請限制資料庫檔案的存取權限。
+
+若要測試完整的本機流程，請設定環境變數 `FACTQL_E5_DIR=.venv/e5`、`FACTQL_LLM_PORT=8080` 和 `FACTQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查回滾。
 
 ## MCP 伺服器
 
@@ -208,6 +252,6 @@ UNION 合併同一深度的重複節點，跳數上限讓環路停下來，IN �
 
 1. 解析完整輸入，只接受一條 SELECT，允許前置 WITH。逐層檢查 CTE、子查詢、資料表與函式白名單，改寫後再檢查一次。拒絕多語句、WITH 後接寫入、ATTACH、PRAGMA 和 load_extension。
 2. 以 [mode=ro](https://sqlite.org/uri.html) 開啟資料庫，啟動時只載入指定的 sqlite-vec，隨即關閉擴充載入。啟用 query_only，搭配 [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html)、執行時間和回傳筆數上限。
-3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory`、`explain_query` 和 `get_evidence`。Phase 3 再處理記憶拆分、版本取代偵測與差異審核。
+3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory`、`explain_query` 和 `get_evidence`。Phase 3 支援記憶拆分、版本取代偵測與差異審核。
 
 請使用來源可信的資料庫檔案。唯讀介面支援部分 SQLite SELECT 語法，包括聯結、CTE、子查詢、常用聚合函式與 FTS5 MATCH。[AST 白名單](factql/transpiler.py) 保留 `fq_` 開頭的識別字，不接受使用者提供的參數預留位置。使用擴充函式時，請替記憶資料表明確指定別名。輸入上限為 32,768 個字元。預設超過 1,000 筆就會回報錯誤。SQLite 會定期檢查執行時間是否超過兩秒，實際中止時間可能較晚，向量化時間另計。唯讀介面仍可讀取白名單內的所有資料表，包括原始紀錄。

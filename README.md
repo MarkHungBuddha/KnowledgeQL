@@ -4,7 +4,7 @@ English · [繁體中文](README.zh-TW.md)
 
 FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
 
-Phase 2 exposes the read-only SQLite query engine through Python, a CLI and four MCP tools. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
+Phase 3 adds local extraction, review and transactional updates to the SQLite query engine. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
 
 ## Run the tests locally
 
@@ -34,6 +34,50 @@ factql --db sample.db evidence 2
 ```
 
 The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `python -m factql` in place of `factql` if needed. Put global options before the command. Use `FACTQL_DB` instead of `--db`, or pass `-` to query or explain to read UTF-8 SQL from stdin. Successful commands print JSON. Errors go to stderr with a nonzero exit code.
+
+## Import and review memories
+
+Only the local CLI writes to the database. The four MCP tools remain read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. FactQL sends the source and **all currently valid memories in the selected group** to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+
+For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
+
+```sh
+llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
+```
+
+From the repository root, use fresh paths for both files. The new database has group 1 and a 384-dimensional index. Existing FactQL databases get a review table on first successful import. Use an existing group and a compatible encoder.
+
+```sh
+python -m pip install -r requirements-local.txt
+python scripts/download_e5.py
+factql --db team.db init --theme Storage
+python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
+factql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
+factql --db team.db review
+factql --db team.db review 1
+```
+
+Import accepts one nonempty UTF-8 document or transcript up to 64 KiB and at most 32 claims. Keep the whole request within the model context. Review the returned ID, source, exact quotes, types, targets, before values and line diffs. An exact quote proves the text exists, not that the claim follows from it.
+
+| Action | What approval does |
+| --- | --- |
+| ADD | Insert a new active memory and its vector |
+| DUPLICATE | Link new evidence to the existing memory without changing its content |
+| SUPERSEDE | End the old version and create a linked successor at the same UTC second |
+
+FactQL compares same-type content within the current group after Unicode NFC and whitespace normalization. The LLM proposes semantic duplicates and explicit replacements. Unknown, repeated or incompatible targets fail validation. If any item is wrong, run `factql --db team.db reject 1` and reimport. Approval is all-or-nothing. Replace 1 with the actual review ID and REVIEWED_SHA256 with the full digest from the reviewed output.
+
+```sh
+factql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
+factql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+factql --db team.db evidence 1
+```
+
+Vectors are prepared before the write lock. Inside BEGIN IMMEDIATE the writer rechecks the pending digest and group snapshot. A stale batch must be rejected and reimported. A version must have been active for at least one timestamp tick before replacement. One transaction commits the raw source, quoted episodes, links, versions, FTS5, vectors and review state. Failures roll back the batch. Evidence-only approvals need no encoder. Use the returned memory ID for evidence.
+
+Pending and rejected drafts retain plaintext in `memory_reviews` for audit. They are excluded from the query allowlist. The digest binds approval to the reviewed payload. It does not authenticate the reviewer. Restrict database file access.
+
+Run the test command above with `FACTQL_E5_DIR=.venv/e5`, `FACTQL_LLM_PORT=8080` and `FACTQL_LLM=qwen` set in your environment to include the real local pipeline. The default suite uses a loopback test server, fixed vectors and injected database failures.
 
 ## MCP server
 

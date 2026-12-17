@@ -1,0 +1,221 @@
+"""Human-reviewed changes. No write operations are registered as MCP tools."""
+
+from contextlib import closing, contextmanager
+from difflib import unified_diff
+import hashlib
+import json
+from pathlib import Path
+from secrets import token_hex
+import sqlite3
+import time
+from unicodedata import normalize
+
+from . import initialize, load_vec
+from .embedding import Encoder, vector
+from .extraction import Claim, extract
+
+REVIEWS = """
+CREATE TABLE IF NOT EXISTS memory_reviews (
+    id INTEGER PRIMARY KEY,
+    payload TEXT NOT NULL,
+    digest TEXT NOT NULL UNIQUE,
+    state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED')),
+    decided_at INTEGER,
+    raw_log_id INTEGER REFERENCES raw_logs
+) STRICT
+"""
+
+
+def create_database(path: Path, theme: str) -> dict:
+    if not theme.strip():
+        raise ValueError("Expected a theme")
+    path.touch(exist_ok=False)
+    with closing(sqlite3.connect(path)) as db, db:
+        initialize(db, 384)
+        db.execute("INSERT INTO themes VALUES (1, ?)", (theme.strip(),))
+        db.execute(REVIEWS)
+    return {"group_id": 1, "dimensions": 384}
+
+
+@contextmanager
+def _connect(path: Path, *, write=False):
+    mode = "rw" if write else "ro"
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        load_vec(db)
+        with db:
+            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            yield db
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _hash(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _snapshot(db, group, now):
+    theme = db.execute("SELECT name FROM themes WHERE id=?", (group,)).fetchone()
+    if not theme:
+        raise ValueError("Unknown group")
+    rows = db.execute("""
+        SELECT id, type, content, valid_from, valid_to FROM memories
+        WHERE group_id=? AND status='ACTIVE' AND valid_from<=?
+          AND (valid_to IS NULL OR valid_to>?) ORDER BY id
+    """, (group, now, now))
+    current = [dict(row) for row in rows]
+    return current, _hash(_json([theme[0], current]))
+
+
+def _key(kind, text):
+    return kind, " ".join(normalize("NFC", text).split())
+
+
+def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]:
+    active = {m["id"]: m for m in current}
+    existing = {}
+    for m in current:
+        existing.setdefault(_key(m["type"], m["content"]), []).append(m["id"])
+    seen, targets, result = set(), set(), []
+    for claim in claims:
+        item = claim.model_dump()
+        text = item["content"] = claim.content.strip()
+        if not text or "\x00" in text or not claim.quote.strip() or claim.quote not in source:
+            raise ValueError("Every claim needs text and an exact source quote")
+        key = _key(claim.type, text)
+        if key[1] in seen:
+            raise ValueError("Repeated or inconsistently classified claim within extraction")
+        seen.add(key[1])
+        if claim.action == "ADD" and claim.target_id != 0:
+            raise ValueError("ADD cannot target an existing memory")
+        if key in existing:
+            if (len(existing[key]) != 1 or claim.action == "SUPERSEDE" or
+                    (claim.action == "DUPLICATE" and claim.target_id != existing[key][0])):
+                raise ValueError("Ambiguous duplicate or conflicting replacement")
+            item.update(action="DUPLICATE", target_id=existing[key][0])
+        target = item["target_id"]
+        before = None
+        if item["action"] != "ADD":
+            before = active.get(target)
+            if not before or before["type"] != claim.type or target in targets:
+                raise ValueError("Unknown, mismatched or repeated target")
+            targets.add(target)
+        item["before"] = before
+        # A duplicate adds evidence only, so its stored content stays unchanged.
+        old = before["content"] if before else ""
+        new = old if item["action"] == "DUPLICATE" else text
+        item["diff"] = list(unified_diff(old.splitlines(), new.splitlines(),
+                                          fromfile="before", tofile="after", lineterm=""))
+        result.append(item)
+    if not result:
+        raise ValueError("No claims to review")
+    return result
+
+
+def stage(path: Path, file: Path, group: int, model: str, port: int) -> dict:
+    with file.open("rb") as stream:
+        source = stream.read(65537).decode("utf-8-sig")
+    if not source.strip() or "\x00" in source or len(source.encode()) > 65536:
+        raise ValueError("Expected nonempty UTF-8 text up to 64 KiB")
+    now = int(time.time())
+    with _connect(path) as db:
+        current, snapshot = _snapshot(db, group, now)
+    claims = extract(source, current, model, port)
+    payload = _json(dict(source=source, group_id=group, model=model, recorded_at=now,
+                         nonce=token_hex(16),
+                         snapshot=snapshot, changes=changes(source, current, claims)))
+    digest = _hash(payload)
+    with _connect(path, write=True) as db:
+        db.execute(REVIEWS)
+        if _snapshot(db, group, int(time.time()))[1] != snapshot:
+            raise ValueError("Group changed during extraction; import again")
+        cursor = db.execute("INSERT INTO memory_reviews(payload,digest,state) VALUES (?,?,'PENDING')",
+                            (payload, digest))
+        return {"review_id": cursor.lastrowid, "state": "PENDING"}
+
+
+def _review(db, review_id):
+    row = db.execute("SELECT * FROM memory_reviews WHERE id=?", (review_id,)).fetchone()
+    if not row or _hash(row["payload"]) != row["digest"]:
+        raise ValueError("Missing or invalid review")
+    return dict(row)
+
+
+def review(path: Path, review_id: int | None = None) -> dict:
+    with _connect(path) as db:
+        if review_id is None:
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='memory_reviews'").fetchone():
+                return {"pending": []}
+            return {"pending": [r[0] for r in db.execute(
+                "SELECT id FROM memory_reviews WHERE state='PENDING' ORDER BY id")]}
+        row = _review(db, review_id)
+        return {**json.loads(row.pop("payload")), **row}
+
+
+def reject(path: Path, review_id: int) -> dict:
+    with _connect(path, write=True) as db:
+        cursor = db.execute("""
+            UPDATE memory_reviews SET state='REJECTED', decided_at=unixepoch()
+            WHERE id=? AND state='PENDING'
+        """, (review_id,))
+        if not cursor.rowcount:
+            raise ValueError("Expected a pending review")
+        return {"review_id": review_id, "state": "REJECTED"}
+
+
+def _pending(db, review_id, digest):
+    row = _review(db, review_id)
+    if row["state"] != "PENDING" or digest != row["digest"]:
+        raise ValueError("Expected a pending review with the reviewed digest")
+    return json.loads(row["payload"])
+
+
+def approve(path: Path, review_id: int, digest: str, encoder: Encoder | None) -> dict:
+    with _connect(path) as db:
+        draft = _pending(db, review_id, digest)
+    # Inference must not hold a SQLite write lock.
+    vectors = []
+    for item in draft["changes"]:
+        if item["action"] == "DUPLICATE":
+            vectors.append(None)
+        elif encoder is None:
+            raise ValueError("Use --model with the same E5 model as the vector index")
+        else:
+            vectors.append(vector(encoder.passage(item["content"]), encoder.dimensions))
+
+    with _connect(path, write=True) as db:
+        _pending(db, review_id, digest)
+        now = int(time.time())
+        group = draft["group_id"]
+        if _snapshot(db, group, now)[1] != draft["snapshot"]:
+            raise ValueError("Stale review; reject it and import again")
+        raw = db.execute("INSERT INTO raw_logs(content, recorded_at) VALUES (?, ?)",
+                         (draft["source"], draft["recorded_at"])).lastrowid
+        ids = []
+        for item, blob in zip(draft["changes"], vectors, strict=True):
+            episode = db.execute(
+                "INSERT INTO episodes(raw_log_id, content, occurred_at) VALUES (?, ?, ?)",
+                (raw, item["quote"], draft["recorded_at"])).lastrowid
+            key = item["target_id"]
+            if item["action"] == "SUPERSEDE":
+                cursor = db.execute("""
+                    UPDATE memories SET status='SUPERSEDED', valid_to=?
+                    WHERE id=? AND status='ACTIVE' AND valid_from<?
+                """, (now, key, now))
+                if not cursor.rowcount:
+                    raise ValueError("Replacement must start after the previous version")
+            if blob is not None:
+                key = db.execute("""
+                    INSERT INTO memories(content,type,status,supersedes_id,valid_from,group_id)
+                    VALUES (?,?,'ACTIVE',?,?,?)
+                """, (item["content"], item["type"], key or None, now, group)).lastrowid
+                db.execute("INSERT INTO memories_vec(rowid,embedding) VALUES (?,?)", (key, blob))
+            db.execute("INSERT INTO memory_episode_links VALUES (?,?)", (key, episode))
+            ids.append(key)
+        db.execute("""
+            UPDATE memory_reviews SET state='APPROVED', decided_at=?, raw_log_id=? WHERE id=?
+        """, (now, raw, review_id))
+        return {"review_id": review_id, "state": "APPROVED", "raw_log_id": raw, "memory_ids": ids}
