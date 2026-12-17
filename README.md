@@ -1,37 +1,65 @@
 # FactQL
 
-FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
+English · [繁體中文](README.zh-TW.md)
 
-目前只有 v0.1 設計草案。下列範例用來說明轉譯規則，查詢引擎尚未實作。
+FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
 
-## 技術選擇
+The SQLite schema and fixtures are ready. The v0.1 rewriter and local model are still planned. Embeddings will run locally without sending queries or memories to an external API. Model selection is open. Tests use fixed two-dimensional vectors.
 
-先用 Python、標準庫 sqlite3、[SQLGlot](https://sqlglot.com/sqlglot.html)、[sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) 和 FTS5。SQLGlot 負責解析與改寫語法樹，SQLite 負責篩選、聯結、排序與遞迴。FTS5 留給關鍵字查詢。第二階段讓 CLI 和 FastMCP 共用同一個唯讀入口。
+## Run the tests locally
 
-若日後需要單一執行檔，再評估 Go。[sqlite-vec 的 Go 綁定](https://alexgarcia.xyz/sqlite-vec/go.html) 可選 CGO 或 WASM。改用 Go 前，先用相同測例驗證 SQLite 方言、別名解析與 SQL 輸出。若採本機模型，還得另外處理模型權重的配送。
+Use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After creating the virtual environment, run the activation command for your platform.
 
-## 儲存結構
+```sh
+python -m venv .venv
+```
 
-| 層級 | 資料表與用途 |
+Run `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+
+## Query entry points
+
+Agents should start with `current_memories`. This view includes ACTIVE memories within their validity window, including open proposals. Filter by type for confirmed decisions. Use `memories` for audits and historical queries across all versions.
+
+```sql
+SELECT id, content FROM current_memories WHERE type = 'DECISION';
+SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
+```
+
+The SQLite examples below run against the fixtures. The FactQL syntax is a draft.
+
+## Stack
+
+Python's sqlite3 driver connects to SQLite. [SQLGlot](https://sqlglot.com/sqlglot.html) will parse and rewrite queries. SQLite handles joins, filtering, sorting and recursion. [sqlite-vec](https://alexgarcia.xyz/sqlite-vec/features/knn.html) handles vector search and FTS5 handles keyword search. The CLI and FastMCP server will share a read-only query interface.
+
+If distributing a single executable becomes a priority, evaluate Go with the [CGO or WASM bindings](https://alexgarcia.xyz/sqlite-vec/go.html). Verify SQLite dialect support, alias resolution and generated SQL against the same fixtures before switching. Model weights also need a distribution plan.
+
+## Storage
+
+| Layer | Tables and purpose |
 | --- | --- |
-| L1 | `raw_logs` 只追加原文，保留對話與文件 |
-| L2 | `episodes` 按事件切分，只有查證時才讀取 |
-| L3 | `memories` 每筆記一項主張，`memories_vec.rowid` 對應 `memories.id`，`memory_episode_links` 連回來源片段 |
-| L4 | `themes` 定義主題，`memories.group_id` 指向 `themes.id`，`theme_edges` 記錄有方向的主題關係 |
+| L1 | Append-only `raw_logs` preserves original conversations and documents |
+| L2 | `episodes` groups material by event for on-demand verification |
+| L3 | Each row in `memories` holds one claim. `memories_vec.rowid` matches `memories.id`. `memory_episode_links` points to source episodes |
+| L4 | `themes` defines topics. `memories.group_id` references `themes.id`. `theme_edges` records directed relationships |
 
-`memories.type` 可為 DECISION、FACT、RULE、PROPOSAL、GAP 或 HYPOTHESIS。`status` 記錄目前狀態 ACTIVE、SUPERSEDED 或 ARCHIVED。新版的 `supersedes_id` 指向舊版。取代或封存時須同步填入舊版的 `valid_to`。
+`memories.type` accepts DECISION, FACT, RULE, PROPOSAL, GAP or HYPOTHESIS. Current `status` is ACTIVE, SUPERSEDED or ARCHIVED. A new version points to its predecessor through `supersedes_id`. Set the previous version's `valid_to` when replacing or archiving it.
 
-## v0.1 查詢規格草案
+## Draft v0.1 query syntax
 
-擴充函式只放在 WHERE 的頂層 AND 條件中。欄位須帶資料表別名，函式參數按位置填寫。轉譯器驗證欄位來源、常值型別與範圍，再產生不會與原查詢重名的參數和 CTE。無法判定來源就拒絕查詢。下列每組先列 FactQL，再列 SQLite。
+Use extension functions as top-level WHERE predicates joined by AND. Qualify columns with aliases and pass arguments by position. The rewriter will validate column origins, literal types and ranges, reject ambiguous references and allocate distinct parameter and CTE names. Each pair shows FactQL followed by SQLite.
 
-### 1. 語意相似度
+### 1. Semantic similarity
 
-兩個參數表示查出所有超過門檻的記憶。查詢文字只做一次向量化，結果綁定為 `:q`。向量須非零，模型與維度須與索引一致。相似度為 1 減去餘弦距離，範圍為 −1 到 1。缺少向量的記憶不會命中。
+With two arguments, return every match above the threshold. Embed the query once and bind it to `:q`. Use nonzero vectors from the same model and dimension as the index. Similarity equals one minus cosine distance and ranges from −1 to 1. Memories without vectors cannot match.
 
 ```sql
 SELECT m.id FROM memories AS m
-WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, '資料庫') > 0.8;
+WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, 'database') > 0.8;
 ```
 
 ```sql
@@ -42,11 +70,11 @@ WHERE m.type = 'DECISION' AND m.id IN (
 );
 ```
 
-需要限制候選筆數時，第三個參數 k 指定全庫最近的 k 筆，建議範圍為 1 至 100。向量表須宣告 `distance_metric=cosine`。外層條件在 KNN 之後才套用。即使第 21 筆是符合門檻的決策，前 20 筆都是提案時，以下查詢仍會回傳空集合。外層排序須另寫 ORDER BY。
+The optional third argument k limits candidates to the nearest k vectors globally (proposed range 1–100). Declare `distance_metric=cosine` on the vector column. Outer filters apply after KNN. If the nearest 20 entries are proposals and the 21st is a qualifying decision, this query returns no rows. Use an outer ORDER BY to specify result order.
 
 ```sql
 SELECT m.id FROM memories AS m
-WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, '資料庫', 20) > 0.8;
+WHERE m.type = 'DECISION' AND SEMANTIC_MATCH(m.content, 'database', 20) > 0.8;
 ```
 
 ```sql
@@ -57,9 +85,9 @@ WHERE m.type = 'DECISION' AND m.id IN (
 );
 ```
 
-### 2. 指定生效時間
+### 2. Validity at a point in time
 
-用 VALID_AT 避開 FROM 後的 AS 別名語法。日期先按 UTC 零時解讀，轉為 Unix 秒綁定至 `:t`。時間欄位也存 Unix 秒。生效區間含起點、不含終點，NULL 終點代表仍有效。省略函式時保留所有版本。
+VALID_AT avoids ambiguity with AS aliases in FROM. Convert midnight UTC on the given date to Unix seconds and bind it to `:t`. Timestamps use Unix seconds. Intervals include the start and exclude the end. A NULL end is open-ended. Omitting this predicate on `memories` keeps all versions.
 
 ```sql
 SELECT m.id FROM memories AS m
@@ -71,11 +99,11 @@ SELECT m.id FROM memories AS m
 WHERE m.valid_from <= :t AND (m.valid_to IS NULL OR :t < m.valid_to);
 ```
 
-查歷史時不自動加上 `status = 'ACTIVE'`，以免漏掉當時有效、後來被取代的版本。這只能回答某時點哪些記憶有效。若要重建當時系統已知的內容，還需要記錄資料寫入時間。
+Historical queries must avoid an implicit `status = 'ACTIVE'` filter because a decision may have been replaced later. Reconstructing what the system knew at the time would also require transaction history.
 
-### 3. 跨主題查詢
+### 3. Related groups
 
-IN_RELATED_GROUPS 依序接受記憶的群組欄位、起始群組、關係類型與跳數。從第 7 組沿 HARD_CONSTRAINT 出邊走最多兩跳，包含起點。建議跳數限 0 至 4。函式只擴大群組範圍，其他 WHERE 條件仍適用。
+IN_RELATED_GROUPS takes the group column, starting group, edge type and hop limit (proposed range 0–4). Follow outgoing HARD_CONSTRAINT edges from group 7 for up to two hops, including the starting group. Other WHERE conditions still apply.
 
 ```sql
 SELECT m.id FROM memories AS m
@@ -94,10 +122,10 @@ SELECT m.id FROM memories AS m
 WHERE m.group_id IN (SELECT id FROM fq_groups);
 ```
 
-UNION 合併同一深度的重複節點，跳數上限讓環路停下來，IN 避免同一筆記憶重複出現。原查詢若已有 WITH，將新的 CTE 併入同一份清單。
+UNION deduplicates nodes at each depth. The hop limit bounds cycles and IN prevents duplicate memories. Merge generated CTEs into any existing WITH clause.
 
-## 唯讀與驗收
+## Planned read-only controls and milestones
 
-1. 解析完整輸入，只接受一條 SELECT，允許前置 WITH。逐層檢查 CTE、子查詢、資料表與函式白名單，改寫後再檢查一次。拒絕多語句、WITH 後接寫入、ATTACH、PRAGMA 和 load_extension。
-2. 以 [mode=ro](https://sqlite.org/uri.html) 開啟資料庫，啟動時只載入指定的 sqlite-vec，隨即關閉擴充載入。啟用 query_only，搭配 [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html)、執行時間和回傳筆數上限。
-3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory(sql)`。Phase 3 再處理記憶拆分、版本取代偵測與差異審核。
+1. Parse exactly one SELECT with an optional WITH clause. Check nested queries, tables and functions against allowlists before and after rewriting. Reject multiple statements, writes following WITH, ATTACH, PRAGMA and load_extension.
+2. Open SQLite with [mode=ro](https://sqlite.org/uri.html), load only the designated sqlite-vec extension during startup and disable extension loading immediately. Use query_only, the [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html), execution deadlines and row limits.
+3. Phases 0–1 cover storage, fixtures, proposal filtering, version boundaries, vector thresholds, KNN omissions, cycles and read-only enforcement. Phase 2 adds the CLI and MCP tools `describe_schema` and `query_memory(sql)`. Phase 3 adds memory extraction, replacement detection and diff review.
