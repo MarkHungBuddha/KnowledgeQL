@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "factql"
+name = "knowledgeql"
 version = "0.1.0"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -12,14 +12,19 @@ readme = "README.md"
 requires-python = ">=3.12"
 dynamic = ["dependencies"]
 
+[project.urls]
+Homepage = "https://github.com/MarkHungBuddha/KnowledgeQL"
+Documentation = "https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md"
+Issues = "https://github.com/MarkHungBuddha/KnowledgeQL/issues"
+
 [project.scripts]
-factql = "factql.cli:app"
+knowledgeql = "knowledgeql.cli:app"
 
 [tool.setuptools]
-packages = ["factql"]
+packages = ["knowledgeql"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.package-data]
-factql = ["schema.sql"]
+knowledgeql = ["schema.sql", "sample.sql"]

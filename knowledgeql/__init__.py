@@ -1,4 +1,4 @@
-"""SQLite storage for FactQL."""
+"""SQLite storage for KnowledgeQL."""
 
 import sqlite3
 from pathlib import Path

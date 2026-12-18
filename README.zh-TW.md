@@ -1,31 +1,31 @@
-# FactQL
+# KnowledgeQL
 
-[MIT 授權](LICENSE) · [發布前驗收與安全性審查](docs/validation.zh-TW.md) · [CI](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+[MIT 授權](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/LICENSE) · [發布前驗收與安全性審查](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/validation.zh-TW.md) · [CI](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
-[English](README.md) · 繁體中文
+[English](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.md) · 繁體中文
 
-**[Codex、Claude Code、GitHub Copilot 與 Grok Build 快速上手](docs/quickstart.zh-TW.md)** · 免下載模型，先用範例查詢決策、核對原文。
+**[Codex、Claude Code、GitHub Copilot 與 Grok Build 快速上手](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.zh-TW.md)** · 免下載模型，先用範例查詢決策、核對原文。
 
-FactQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
+KnowledgeQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
 
 Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或四個唯讀 MCP 工具執行。預設測試使用固定向量。
 
 ## 安裝 v0.1.0
 
-**請勿執行 `pip install factql`。** [PyPI 上的同名套件](https://pypi.org/project/factql/) 是另一個專案的 API 用戶端。請建立並啟用新的 Python 3.12 以上虛擬環境，安裝已核對雜湊值的 GitHub 發行檔。在原始碼目錄外執行以下指令，並確認 `demo.db` 尚未建立。
+KnowledgeQL 原名 FactQL。請用 Python 3.12 以上版本建立並啟用獨立的虛擬環境。PyPI 上的 `factql` 是另一個專案。若 PyPI 尚未提供 KnowledgeQL，請先依下節從原始碼安裝。
 
 ```sh
-python -m pip install "https://github.com/MarkHungBuddha/FactQL/releases/download/v0.1.0/factql-0.1.0-py3-none-any.whl#sha256=f882e5edca153903cfb523a145ccefcdde4287c961cd3c60f260a1541a0ddf24"
+python -m pip install knowledgeql
 python -m pip check
-factql --db demo.db init
-factql --db demo.db query "SELECT count(*) FROM current_memories"
+knowledgeql --db demo.db init
+knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
 ```
 
-新資料庫的記憶筆數應為 0。若要使用範例資料，請參考[快速上手指南](docs/quickstart.zh-TW.md)。wheel 不含儲存庫裡的測試資料。若 macOS 上的 SQLite 無法載入擴充套件，請改用 uv 管理的 Python。
+新資料庫的記憶筆數應為 0。若要查詢內建範例，請用另一個檔名執行 `knowledgeql --db sample.db demo`。舊資料庫可繼續使用，請將 MCP 啟動指令改為 `python -m knowledgeql`，並將環境變數前綴從 `FACTQL_` 改成 `KNOWLEDGEQL_`。
 
 ## 在本機執行測試
 
-請使用 Python 3.12 以上版本，確認 SQLite 支援 FTS5 和載入擴充套件。建立虛擬環境後，依作業系統執行對應的啟用指令。
+請在 [KnowledgeQL](https://github.com/MarkHungBuddha/KnowledgeQL) 專案根目錄使用 Python 3.12 以上版本，確認 SQLite 支援 FTS5 和載入擴充套件。建立虛擬環境後，依作業系統執行對應的啟用指令。
 
 ```sh
 python -m venv .venv
@@ -40,21 +40,21 @@ python -m unittest discover -s tests -v
 
 ## 試用 CLI
 
-請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。試用這組資料時，若已設定 `FACTQL_E5_DIR`，請先取消設定。
+請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。試用這組資料時，若已設定 `KNOWLEDGEQL_E5_DIR`，請先取消設定。
 
 ```sh
-python -c "import sqlite3, pathlib, factql; db = sqlite3.connect('sample.db'); factql.initialize(db, 2); db.executescript(pathlib.Path('tests/sample.sql').read_text(encoding='utf8')); db.close()"
-factql --db sample.db schema
-factql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
-factql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
-factql --db sample.db evidence 2
+knowledgeql --db sample.db demo
+knowledgeql --db sample.db schema
+knowledgeql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+knowledgeql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
+knowledgeql --db sample.db evidence 2
 ```
 
-查詢會回傳 `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`。也可以用 `python -m factql` 取代 `factql`。共用選項要放在子指令之前。可用環境變數 `FACTQL_DB` 取代 `--db`。若要從標準輸入讀取 UTF-8 SQL，請在 query 或 explain 後面加上 `-`。成功時輸出 JSON，失敗時會將錯誤訊息寫入標準錯誤輸出，並回傳非零結束碼。
+查詢會回傳 `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`。也可以用 `python -m knowledgeql` 取代 `knowledgeql`。共用選項要放在子指令之前。可用環境變數 `KNOWLEDGEQL_DB` 取代 `--db`。若要從標準輸入讀取 UTF-8 SQL，請在 query 或 explain 後面加上 `-`。成功時輸出 JSON，失敗時會將錯誤訊息寫入標準錯誤輸出，並回傳非零結束碼。
 
 ## 匯入與審核記憶
 
-只有本機 CLI 提供寫入指令，四個 MCP 工具維持唯讀。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。FactQL 會將原文和**所選群組目前有效的全部記憶**送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+只有本機 CLI 提供寫入指令，四個 MCP 工具維持唯讀。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。KnowledgeQL 會將原文和**所選群組目前有效的全部記憶**送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
 
 若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
 
@@ -62,16 +62,16 @@ factql --db sample.db evidence 2
 llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
 ```
 
-在專案根目錄執行以下指令。請確認兩個檔案都尚未建立。新資料庫會建立群組 1 和 384 維索引。既有 FactQL 資料庫會在首次成功匯入時新增審核表，請指定現有群組和相容的向量模型。
+在專案根目錄執行以下指令。請確認兩個檔案都尚未建立。新資料庫會建立群組 1 和 384 維索引。既有 KnowledgeQL 資料庫會在首次成功匯入時新增審核表，請指定現有群組和相容的向量模型。
 
 ```sh
 python -m pip install -r requirements-local.txt
 python scripts/download_e5.py
-factql --db team.db init --theme Storage
+knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
-factql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
-factql --db team.db review
-factql --db team.db review 1
+knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
+knowledgeql --db team.db review
+knowledgeql --db team.db review 1
 ```
 
 每次匯入一份非空白的 UTF-8 文件或對話紀錄，上限 64 KiB，最多拆成 32 筆記憶。原文和既有記憶加總後須能放進模型的上下文。請核對審核編號、原文、逐字引文、類型、目標編號、舊值和逐行差異。引文能確認文字出處，主張是否符合原意仍要人工判斷。
@@ -82,30 +82,30 @@ factql --db team.db review 1
 | DUPLICATE | 將新證據連回原有記憶，保留原內容 |
 | SUPERSEDE | 結束舊版本，讓指向舊版的新記憶在同一秒生效 |
 
-FactQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。以下指令中的 `1` 都要換成實際審核編號。若有任何一筆不正確，請執行 `factql --db team.db reject 1` 後重新匯入。核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
+KnowledgeQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。以下指令中的 `1` 都要換成實際審核編號。若有任何一筆不正確，請執行 `knowledgeql --db team.db reject 1` 後重新匯入。核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
 
 ```sh
-factql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
-factql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
-factql --db team.db evidence 1
+knowledgeql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
+knowledgeql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+knowledgeql --db team.db evidence 1
 ```
 
 程式會在取得寫入鎖前先算好向量，再於 BEGIN IMMEDIATE 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、向量和審核狀態會在同一筆交易中寫入。任一步驟失敗，整筆交易都會復原。若整批只新增證據，可省略模型。查證時請使用核准後回傳的記憶編號。
 
 待審和已退回的草稿會以明文保存在 `memory_reviews` 供稽核，查詢介面不開放讀取。摘要用來核對審核內容，無法驗證審核者身分。請限制資料庫檔案的存取權限。
 
-若要測試完整的本機流程，請設定環境變數 `FACTQL_E5_DIR=.venv/e5`、`FACTQL_LLM_PORT=8080` 和 `FACTQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
+若要測試完整的本機流程，請設定環境變數 `KNOWLEDGEQL_E5_DIR=.venv/e5`、`KNOWLEDGEQL_LLM_PORT=8080` 和 `KNOWLEDGEQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
 
 ## MCP 伺服器
 
-執行 `factql --db sample.db serve` 就能透過標準輸入與輸出（stdio）通訊，也可以讓 MCP 用戶端啟動伺服器。若用戶端採用以下設定格式，請將兩個路徑改成實際的絕對路徑。Windows 的 Python 路徑可寫成 `C:/projects/FactQL/.venv/Scripts/python.exe`。
+執行 `knowledgeql --db sample.db serve` 就能透過標準輸入與輸出（stdio）通訊，也可以讓 MCP 用戶端啟動伺服器。若用戶端採用以下設定格式，請將兩個路徑改成實際的絕對路徑。Windows 的 Python 路徑可寫成 `C:/projects/KnowledgeQL/.venv/Scripts/python.exe`。
 
 ```json
 {
   "mcpServers": {
-    "factql": {
+    "knowledgeql": {
       "command": "/absolute/path/to/.venv/bin/python",
-      "args": ["-m", "factql", "--db", "/absolute/path/to/sample.db", "serve"]
+      "args": ["-m", "knowledgeql", "--db", "/absolute/path/to/sample.db", "serve"]
     }
   }
 }
@@ -118,11 +118,11 @@ factql --db team.db evidence 1
 | `explain_query(sql)` | `explain SQL` | 轉譯後的 SQLite 語句與參數型別。不執行查詢、不產生執行計畫，也不計算向量 |
 | `get_evidence(memory_id)` | `evidence ID` | 依事件時間與 ID 排序的片段和原文。找不到記憶時回傳 `found=false`，有記憶但未連結來源時則回傳 `found=true` 和空的來源清單 |
 
-伺服器啟動時會固定使用一個資料庫，不開放網路連線。查詢和查證工具都能讀取原始對話，請只讓信任的用戶端連線。原文可能包含指令，請當作資料閱讀。若要進行語意搜尋，請使用已用相同模型建立索引的資料庫，並在 `query` 或 `serve` 前加上 `--model /absolute/path/to/e5`。整合測試會啟動 CLI 和 MCP 子程序，設定 `FACTQL_E5_DIR` 後也會透過這兩個介面測試實際模型。
+伺服器啟動時會固定使用一個資料庫，不開放網路連線。查詢和查證工具都能讀取原始對話，請只讓信任的用戶端連線。原文可能包含指令，請當作資料閱讀。若要進行語意搜尋，請使用已用相同模型建立索引的資料庫，並在 `query` 或 `serve` 前加上 `--model /absolute/path/to/e5`。整合測試會啟動 CLI 和 MCP 子程序，設定 `KNOWLEDGEQL_E5_DIR` 後也會透過這兩個介面測試實際模型。
 
 ## 本機語意搜尋
 
-先安裝選用套件，再下載一次[量化版 multilingual E5 Small](https://huggingface.co/Xenova/multilingual-e5-small)。下載腳本會核對固定版本中每個檔案的 SHA-256。推論只讀取本機檔案。執行測試前將環境變數 `FACTQL_E5_DIR` 設為 `.venv/e5`，就會一併測試繁中和英文查詢。
+先安裝選用套件，再下載一次[量化版 multilingual E5 Small](https://huggingface.co/Xenova/multilingual-e5-small)。下載腳本會核對固定版本中每個檔案的 SHA-256。推論只讀取本機檔案。執行測試前將環境變數 `KNOWLEDGEQL_E5_DIR` 設為 `.venv/e5`，就會一併測試繁中和英文查詢。
 
 ```sh
 python -m pip install -r requirements-local.txt
@@ -134,10 +134,10 @@ python scripts/download_e5.py
 ```python
 from contextlib import closing
 import sqlite3
-from factql import initialize
-from factql.embedding import LocalE5, rebuild_index
-from factql.reader import query_memory
-from factql.transpiler import transpile
+from knowledgeql import initialize
+from knowledgeql.embedding import LocalE5, rebuild_index
+from knowledgeql.reader import query_memory
+from knowledgeql.transpiler import transpile
 
 model = LocalE5(".venv/e5")
 with closing(sqlite3.connect("demo.db")) as db:
@@ -158,9 +158,9 @@ print(transpile(sql, model).sql)
 print(query_memory("demo.db", sql, model))
 ```
 
-[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。FactQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。透過 CLI 核准新增記憶時會同步更新索引。若直接修改資料表或更換模型，請重建索引。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。KnowledgeQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。透過 CLI 核准新增記憶時會同步更新索引。若直接修改資料表或更換模型，請重建索引。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
 
-`transpile` 會回傳 SQL 和綁定參數，方便檢查。`query_memory` 會自行轉譯輸入，回傳由 tuple 組成的清單。沒有使用 SEMANTIC_MATCH 時可省略模型。若要換成本機其他模型，請依照 [Encoder](factql/embedding.py) 實作 `dimensions`、`query(text)` 和 `passage(text)`。
+`transpile` 會回傳 SQL 和綁定參數，方便檢查。`query_memory` 會自行轉譯輸入，回傳由 tuple 組成的清單。沒有使用 SEMANTIC_MATCH 時可省略模型。若要換成本機其他模型，請依照 [Encoder](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/embedding.py) 實作 `dimensions`、`query(text)` 和 `passage(text)`。
 
 ## 查詢入口
 
@@ -172,7 +172,7 @@ SELECT id, content FROM current_memories WHERE type = 'DECISION';
 SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 ```
 
-測試會用同一批資料執行下方每組 FactQL 與 SQLite 範例，比對兩者的結果。
+測試會用同一批資料執行下方每組 KnowledgeQL 與 SQLite 範例，比對兩者的結果。
 
 ## 技術選擇
 
@@ -193,7 +193,7 @@ SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 
 ## v0.1 查詢規格
 
-篩選用的擴充函式放在 WHERE 的頂層 AND 條件中。SEMANTIC_MATCH 也可用於降冪排序。欄位須帶資料表別名，函式參數按位置填寫。轉譯器驗證欄位來源、常值型別與範圍，再產生不會與原查詢重名的參數和 CTE。無法判定來源就拒絕查詢。下列每組先列 FactQL，再列 SQLite。
+篩選用的擴充函式放在 WHERE 的頂層 AND 條件中。SEMANTIC_MATCH 也可用於降冪排序。欄位須帶資料表別名，函式參數按位置填寫。轉譯器驗證欄位來源、常值型別與範圍，再產生不會與原查詢重名的參數和 CTE。無法判定來源就拒絕查詢。下列每組先列 KnowledgeQL，再列 SQLite。
 
 ### 1. 語意相似度
 
@@ -289,4 +289,4 @@ UNION 合併同一深度的重複節點，跳數上限讓環路停下來，IN �
 2. 以 [mode=ro](https://sqlite.org/uri.html) 開啟資料庫，啟動時只載入指定的 sqlite-vec，隨即關閉擴充載入。啟用 query_only，搭配 [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html)、執行時間和回傳筆數上限。
 3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory`、`explain_query` 和 `get_evidence`。Phase 3 支援記憶拆分、版本取代偵測與差異審核。
 
-請使用來源可信的資料庫檔案。唯讀介面支援部分 SQLite SELECT 語法，包括聯結、CTE、子查詢、常用聚合函式與 FTS5 MATCH。[AST 白名單](factql/transpiler.py) 保留 `fq_` 開頭的識別字，不接受使用者提供的參數預留位置。使用擴充函式時，請替記憶資料表明確指定別名。輸入上限為 32,768 個字元。預設超過 1,000 筆就會回報錯誤。SQLite 會定期檢查執行時間是否超過兩秒，實際中止時間可能較晚，向量化時間另計。唯讀介面仍可讀取白名單內的所有資料表，包括原始紀錄。
+請使用來源可信的資料庫檔案。唯讀介面支援部分 SQLite SELECT 語法，包括聯結、CTE、子查詢、常用聚合函式與 FTS5 MATCH。[AST 白名單](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/transpiler.py) 保留 `fq_` 開頭的識別字，不接受使用者提供的參數預留位置。使用擴充函式時，請替記憶資料表明確指定別名。輸入上限為 32,768 個字元。預設超過 1,000 筆就會回報錯誤。SQLite 會定期檢查執行時間是否超過兩秒，實際中止時間可能較晚，向量化時間另計。唯讀介面仍可讀取白名單內的所有資料表，包括原始紀錄。

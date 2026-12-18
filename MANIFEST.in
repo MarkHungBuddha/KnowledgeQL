@@ -1,4 +1,4 @@
 include README.zh-TW.md requirements-local.txt
 recursive-include docs *.md
 recursive-include benchmarks *.py
-include scripts/download_e5.py tests/sample.sql
+include scripts/download_e5.py

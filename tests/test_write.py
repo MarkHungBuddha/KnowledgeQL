@@ -11,9 +11,9 @@ from threading import Thread
 import unittest
 from unittest.mock import patch
 
-from factql import initialize, load_vec, write
-from factql.extraction import Claim, extract
-from factql.service import FactQL
+from knowledgeql import initialize, load_vec, write
+from knowledgeql.extraction import Claim, extract
+from knowledgeql.service import KnowledgeQL
 
 
 class Fixed:
@@ -59,14 +59,14 @@ class WriteTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "review #1.db"
         self.file = self.path.with_suffix(".txt")
-        self.service = FactQL(self.path)
+        self.service = KnowledgeQL(self.path)
         with closing(sqlite3.connect(self.path)) as db:
             initialize(db, 2)
-            db.executescript(Path(__file__).with_name("sample.sql").read_text("utf8"))
+            db.executescript((Path(__file__).resolve().parents[1] / "knowledgeql/sample.sql").read_text("utf8"))
 
     def stage(self, *items):
         self.file.write_text("\n".join(c.quote for c in items), encoding="utf8")
-        with patch("factql.write.extract", return_value=items):
+        with patch("knowledgeql.write.extract", return_value=items):
             result = write.stage(self.path, self.file, 7, "test", 8080)
         return write.review(self.path, result["review_id"])
 
@@ -132,7 +132,7 @@ class WriteTests(unittest.TestCase):
 
     def test_bom_counts_towards_size_limit(self):
         self.file.write_bytes(b"\xef\xbb\xbf" + b"x" * 65534)
-        with patch("factql.write.extract") as llm, self.assertRaisesRegex(ValueError, "64 KiB"):
+        with patch("knowledgeql.write.extract") as llm, self.assertRaisesRegex(ValueError, "64 KiB"):
             write.stage(self.path, self.file, 7, "test", 8080)
         llm.assert_not_called()
 
@@ -200,9 +200,9 @@ class WriteTests(unittest.TestCase):
                 extract("data", [], "test", port)
 
     def cli(self, *args, path=None, model=None):
-        env = dict(os.environ, FACTQL_E5_DIR="", PYTHONUTF8="1")
+        env = dict(os.environ, KNOWLEDGEQL_E5_DIR="", PYTHONUTF8="1")
         options = ["--model", str(model)] if model else []
-        result = subprocess.run([sys.executable, "-m", "factql", "--db", str(path or self.path),
+        result = subprocess.run([sys.executable, "-m", "knowledgeql", "--db", str(path or self.path),
                                  *options, *args], env=env, capture_output=True,
                                 encoding="utf8", timeout=90)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -222,7 +222,7 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(result["memory_ids"], [2])
         self.assertEqual(len(self.cli("evidence", "2")["sources"]), 2)
 
-    @unittest.skipUnless(os.getenv("FACTQL_LLM_PORT"), "Set FACTQL_LLM_PORT for local detection")
+    @unittest.skipUnless(os.getenv("KNOWLEDGEQL_LLM_PORT"), "Set KNOWLEDGEQL_LLM_PORT for local detection")
     def test_real_local_relations(self):
         cases = [
             ("We decided to replace MySQL with SQLite.", "We chose MySQL.", "DECISION", 12, "SUPERSEDE"),
@@ -231,22 +231,22 @@ class WriteTests(unittest.TestCase):
         for source, old, kind, key, expected in cases:
             with self.subTest(action=expected):
                 current = [dict(id=key, type=kind, content=old)]
-                items = extract(source, current, os.getenv("FACTQL_LLM", "qwen"),
-                                int(os.environ["FACTQL_LLM_PORT"]))
+                items = extract(source, current, os.getenv("KNOWLEDGEQL_LLM", "qwen"),
+                                int(os.environ["KNOWLEDGEQL_LLM_PORT"]))
                 result = write.changes(source, current, items)
                 self.assertEqual([(r["action"], r["target_id"]) for r in result], [(expected, key)])
 
-    @unittest.skipUnless(os.getenv("FACTQL_LLM_PORT") and os.getenv("FACTQL_E5_DIR"),
-                         "Set FACTQL_LLM_PORT and FACTQL_E5_DIR for local LLM + E5")
+    @unittest.skipUnless(os.getenv("KNOWLEDGEQL_LLM_PORT") and os.getenv("KNOWLEDGEQL_E5_DIR"),
+                         "Set KNOWLEDGEQL_LLM_PORT and KNOWLEDGEQL_E5_DIR for local LLM + E5")
     def test_real_local_pipeline(self):
         path = self.path.with_name("local.db")
         self.cli("init", path=path)
         self.file.write_text("We chose SQLite. We might try DuckDB.", encoding="utf8")
-        self.cli("import", str(self.file), "--llm", os.getenv("FACTQL_LLM", "qwen"),
-                 "--port", os.environ["FACTQL_LLM_PORT"], path=path)
+        self.cli("import", str(self.file), "--llm", os.getenv("KNOWLEDGEQL_LLM", "qwen"),
+                 "--port", os.environ["KNOWLEDGEQL_LLM_PORT"], path=path)
         draft = self.cli("review", "1", path=path)
         self.assertEqual([i["type"] for i in draft["changes"]], ["DECISION", "PROPOSAL"])
-        model = os.environ["FACTQL_E5_DIR"]
+        model = os.environ["KNOWLEDGEQL_E5_DIR"]
         self.cli("approve", "1", "--digest", draft["digest"], path=path, model=model)
         sql = """SELECT m.id FROM current_memories m WHERE m.type='DECISION'
                  AND SEMANTIC_MATCH(m.content,'database',2)>-1"""

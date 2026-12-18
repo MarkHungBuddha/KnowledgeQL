@@ -1,6 +1,6 @@
-# FactQL v0.1.0 發布前驗收
+# KnowledgeQL v0.1.0 發布前驗收
 
-[English](validation.md) · 繁體中文 · [安裝方式](../README.zh-TW.md) · [CI 執行紀錄](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+[English](validation.md) · 繁體中文 · [安裝方式](../README.zh-TW.md) · [CI 執行紀錄](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
 ## 跨平台測試
 
@@ -15,7 +15,7 @@ python -m pip install build
 python -m build
 ```
 
-確認 wheel 內含 `factql/schema.sql`、`factql` 指令入口和 [MIT 授權](../LICENSE)。原始碼發行檔也應包含雙語文件、範例 SQL 和基準測試。兩種發行檔都不含模型權重，模型另有授權條款。
+確認 wheel 內含 `knowledgeql/schema.sql`、`knowledgeql` 指令入口和 [MIT 授權](../LICENSE)。原始碼發行檔也應包含雙語文件、範例 SQL 和基準測試。兩種發行檔都不含模型權重，模型另有授權條款。
 
 ## 檢索品質基準
 
@@ -47,7 +47,7 @@ python -m benchmarks.retrieval .venv/e5 --min-hits-at-5 20
 ```sh
 python -m pip install pip-audit==2.10.1 bandit==1.9.4
 pip-audit -r requirements-local.txt
-bandit -r factql scripts
+bandit -r knowledgeql scripts
 ```
 
 最後一行會列出中等嚴重度警示，可能回傳非零結束碼。發布前請逐項核對。公開回報問題時，請勿附上真實記憶內容、資料庫檔案或模型服務憑證。

@@ -1,6 +1,6 @@
-# FactQL v0.1.0 release checks
+# KnowledgeQL v0.1.0 release checks
 
-English · [繁體中文](validation.zh-TW.md) · [Setup](../README.md) · [CI runs](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+English · [繁體中文](validation.zh-TW.md) · [Setup](../README.md) · [CI runs](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
 ## Test matrix
 
@@ -15,7 +15,7 @@ python -m pip install build
 python -m build
 ```
 
-Inspect the wheel for `factql/schema.sql`, the `factql` console entry point and the [MIT license](../LICENSE). Check the source distribution for the bilingual documentation, sample SQL and benchmark. Model weights stay outside both artifacts and have their own licenses.
+Inspect the wheel for `knowledgeql/schema.sql`, the `knowledgeql` console entry point and the [MIT license](../LICENSE). Check the source distribution for the bilingual documentation, sample SQL and benchmark. Model weights stay outside both artifacts and have their own licenses.
 
 ## Retrieval baseline
 
@@ -47,7 +47,7 @@ Reproduce the scans in a separate environment:
 ```sh
 python -m pip install pip-audit==2.10.1 bandit==1.9.4
 pip-audit -r requirements-local.txt
-bandit -r factql scripts
+bandit -r knowledgeql scripts
 ```
 
 The last command includes medium findings and may exit nonzero. Review each finding before release. Do not include real memory text, database files or model credentials in public reports.

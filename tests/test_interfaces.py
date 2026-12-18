@@ -12,9 +12,9 @@ import unittest
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 
-from factql import initialize
-from factql.embedding import LocalE5, rebuild_index
-from factql.service import FactQL
+from knowledgeql import initialize
+from knowledgeql.embedding import LocalE5, rebuild_index
+from knowledgeql.service import KnowledgeQL
 
 ROOT = Path(__file__).resolve().parents[1]
 QUERY = "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
@@ -28,8 +28,8 @@ class InterfaceTests(unittest.TestCase):
         self.path = Path(tmp.name) / "fact # 1.db"
         with closing(sqlite3.connect(self.path)) as db:
             initialize(db, 2)
-            db.executescript((ROOT / "tests/sample.sql").read_text("utf8"))
-        self.service = FactQL(self.path)
+            db.executescript((ROOT / "knowledgeql/sample.sql").read_text("utf8"))
+        self.service = KnowledgeQL(self.path)
 
     def test_schema_and_results(self):
         schema = self.service.describe_schema()
@@ -42,7 +42,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(result["rows"], [[{"blob_bytes": 8}]])
 
     def test_explain_skips_execution_and_inference(self):
-        plan = FactQL(self.path.with_name("missing.db")).explain_query(SEMANTIC)
+        plan = KnowledgeQL(self.path.with_name("missing.db")).explain_query(SEMANTIC)
         self.assertIn("MATCH", plan["sql"])
         self.assertNotIn("database", plan["sql"])
         self.assertIn("vector", plan["parameters"].values())
@@ -64,9 +64,9 @@ class InterfaceTests(unittest.TestCase):
 
     def cli(self, *args, stdin="", success=True):
         env = os.environ.copy()
-        env.pop("FACTQL_E5_DIR", None)
+        env.pop("KNOWLEDGEQL_E5_DIR", None)
         env["PYTHONUTF8"] = "1"
-        result = subprocess.run([sys.executable, "-m", "factql", "--db", str(self.path), *args],
+        result = subprocess.run([sys.executable, "-m", "knowledgeql", "--db", str(self.path), *args],
                                 input=stdin, capture_output=True, encoding="utf8",
                                 cwd=ROOT, env=env, timeout=30)
         if success:
@@ -88,8 +88,8 @@ class InterfaceTests(unittest.TestCase):
 
     def client(self, *options):
         transport = StdioTransport(command=sys.executable,
-                                   args=["-m", "factql", "--db", str(self.path), *options, "serve"],
-                                   cwd=str(ROOT), env={"FACTQL_E5_DIR": "", "PYTHONUTF8": "1"})
+                                   args=["-m", "knowledgeql", "--db", str(self.path), *options, "serve"],
+                                   cwd=str(ROOT), env={"KNOWLEDGEQL_E5_DIR": "", "PYTHONUTF8": "1"})
         return Client(transport)
 
     def test_mcp_stdio(self):
@@ -116,9 +116,9 @@ class InterfaceTests(unittest.TestCase):
 
         asyncio.run(asyncio.wait_for(run(), timeout=45))
 
-    @unittest.skipUnless(os.getenv("FACTQL_E5_DIR"), "Set FACTQL_E5_DIR for local semantic search")
+    @unittest.skipUnless(os.getenv("KNOWLEDGEQL_E5_DIR"), "Set KNOWLEDGEQL_E5_DIR for local semantic search")
     def test_local_model_over_both_transports(self):
-        directory = str(Path(os.environ["FACTQL_E5_DIR"]).resolve())
+        directory = str(Path(os.environ["KNOWLEDGEQL_E5_DIR"]).resolve())
         model = LocalE5(directory)
         self.path = self.path.with_name("semantic.db")
         with closing(sqlite3.connect(self.path)) as db:

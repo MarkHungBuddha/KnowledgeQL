@@ -1,1 +1,1 @@
-"""Reproducible retrieval evaluation for FactQL."""
+"""Reproducible retrieval evaluation for KnowledgeQL."""

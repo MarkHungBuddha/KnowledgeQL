@@ -18,12 +18,12 @@ def _cell(value):
 
 
 @dataclass(frozen=True)
-class FactQL:
+class KnowledgeQL:
     path: Path
     encoder: Encoder | None = None
 
     def describe_schema(self) -> dict:
-        """List queryable tables, columns, memory types, and FactQL syntax."""
+        """List queryable tables, columns, memory types, and KnowledgeQL syntax."""
         with read_connection(self.path) as db:
             tables = {}
             for name in sorted(TABLES):
@@ -49,7 +49,7 @@ class FactQL:
         }
 
     def query_memory(self, sql: str) -> dict:
-        """Run one read-only FactQL SELECT. Return columns and up to 1,000 rows."""
+        """Run one read-only KnowledgeQL SELECT. Return columns and up to 1,000 rows."""
         columns, rows = _execute(self.path, transpile(sql, self.encoder))
         return {"columns": columns, "rows": [[_cell(v) for v in row] for row in rows]}
 

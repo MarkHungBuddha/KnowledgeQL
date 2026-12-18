@@ -5,8 +5,8 @@ from pathlib import Path
 
 from unittest.mock import Mock
 
-from factql import initialize
-from factql.transpiler import transpile
+from knowledgeql import initialize
+from knowledgeql.transpiler import transpile
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,7 +16,7 @@ class StorageTests(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         initialize(self.db, 2)
-        self.db.executescript(Path(__file__).with_name("sample.sql").read_text("utf-8"))
+        self.db.executescript((ROOT / "knowledgeql/sample.sql").read_text("utf-8"))
 
     def test_current_window(self):
         self.db.executescript("""

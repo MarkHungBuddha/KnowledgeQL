@@ -5,10 +5,10 @@ import sqlite3
 import tempfile
 import unittest
 
-from factql import initialize
-from factql.embedding import LocalE5, rebuild_index
-from factql.reader import authorize, query_memory
-from factql.transpiler import transpile
+from knowledgeql import initialize
+from knowledgeql.embedding import LocalE5, rebuild_index
+from knowledgeql.reader import authorize, query_memory
+from knowledgeql.transpiler import transpile
 
 
 class Fixed:
@@ -34,7 +34,7 @@ class QueryTests(unittest.TestCase):
         self.db = sqlite3.connect(self.path)
         self.addCleanup(self.db.close)
         initialize(self.db, 2)
-        self.db.executescript(Path(__file__).with_name("sample.sql").read_text("utf8"))
+        self.db.executescript((Path(__file__).resolve().parents[1] / "knowledgeql/sample.sql").read_text("utf8"))
 
     def read(self, sql, **kwargs):
         return query_memory(self.path, sql, self.encoder, **kwargs)
@@ -159,10 +159,10 @@ class QueryTests(unittest.TestCase):
                 self.read(sql)
 
 
-@unittest.skipUnless(os.getenv("FACTQL_E5_DIR"), "Set FACTQL_E5_DIR for offline E5 integration")
+@unittest.skipUnless(os.getenv("KNOWLEDGEQL_E5_DIR"), "Set KNOWLEDGEQL_E5_DIR for offline E5 integration")
 class LocalModelTests(unittest.TestCase):
     def test_multilingual_search(self):
-        model = LocalE5(os.environ["FACTQL_E5_DIR"])
+        model = LocalE5(os.environ["KNOWLEDGEQL_E5_DIR"])
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "local.db"
             with closing(sqlite3.connect(path)) as db:

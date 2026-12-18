@@ -7,9 +7,9 @@ from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
 
-from factql import initialize
-from factql.embedding import LocalE5, rebuild_index
-from factql.reader import query_memory
+from knowledgeql import initialize
+from knowledgeql.embedding import LocalE5, rebuild_index
+from knowledgeql.reader import query_memory
 
 # Each row has exactly one relevant current decision, an English and a Chinese
 # query, and a competing alternative that is either a proposal or an old version.

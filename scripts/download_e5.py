@@ -1,4 +1,4 @@
-"""Fetch pinned public E5 files once. FactQL itself does not download models."""
+"""Fetch pinned public E5 files once. KnowledgeQL itself does not download models."""
 
 import hashlib
 from pathlib import Path

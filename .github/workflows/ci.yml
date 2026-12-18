@@ -1,4 +1,4 @@
-name: FactQL CI
+name: KnowledgeQL CI
 on:
   push:
     branches: [main]
@@ -44,8 +44,10 @@ jobs:
       - name: Exercise installed package outside the checkout
         working-directory: ${{ runner.temp }}
         run: |
-          factql --db smoke.db init
-          factql --db smoke.db schema
+          knowledgeql --db smoke.db init
+          knowledgeql --db smoke.db schema
+          knowledgeql --db demo.db demo
+          knowledgeql --db demo.db evidence 2
 
   retrieval:
     runs-on: ubuntu-24.04
@@ -62,7 +64,7 @@ jobs:
       - run: python -m benchmarks.retrieval .venv/e5 --min-hits-at-5 20
       - run: python -m unittest discover -s tests -v
         env:
-          FACTQL_E5_DIR: .venv/e5
+          KNOWLEDGEQL_E5_DIR: .venv/e5
 
   audit:
     runs-on: ubuntu-24.04
@@ -75,5 +77,5 @@ jobs:
         with:
           python-version: "3.14"
       - run: python -m pip install pip-audit==2.10.1 bandit==1.9.4
-      - run: bandit -r factql scripts -lll
+      - run: bandit -r knowledgeql scripts -lll
       - run: pip-audit -r requirements-local.txt --progress-spinner off

@@ -1,31 +1,31 @@
-# FactQL
+# KnowledgeQL
 
-[MIT License](LICENSE) · [Release checks and security](docs/validation.md) · [CI](https://github.com/MarkHungBuddha/FactQL/actions/workflows/ci.yml)
+[MIT License](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/LICENSE) · [Release checks and security](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/validation.md) · [CI](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
-English · [繁體中文](README.zh-TW.md)
+English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.zh-TW.md)
 
-**[Quick start for Codex, Claude Code, GitHub Copilot and Grok Build](docs/quickstart.md)** · Try a sample decision and verify its source without downloading a model.
+**[Quick start for Codex, Claude Code, GitHub Copilot and Grok Build](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md)** · Try a sample decision and verify its source without downloading a model.
 
-FactQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
+KnowledgeQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
 
 Phase 3 adds local extraction, review and transactional updates to the SQLite query engine. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
 
 ## Install v0.1.0
 
-**Do not run `pip install factql`.** The [PyPI project with that name](https://pypi.org/project/factql/) is a different API client. Use a fresh Python 3.12+ environment, activate it and install this project's verified GitHub release. Run the smoke test from outside the source checkout, with a new database path.
+KnowledgeQL was previously called FactQL. Activate a fresh Python 3.12+ virtual environment. The PyPI package named `factql` belongs to another project. If KnowledgeQL is not available on PyPI yet, install from source as described below.
 
 ```sh
-python -m pip install "https://github.com/MarkHungBuddha/FactQL/releases/download/v0.1.0/factql-0.1.0-py3-none-any.whl#sha256=f882e5edca153903cfb523a145ccefcdde4287c961cd3c60f260a1541a0ddf24"
+python -m pip install knowledgeql
 python -m pip check
-factql --db demo.db init
-factql --db demo.db query "SELECT count(*) FROM current_memories"
+knowledgeql --db demo.db init
+knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
 ```
 
-The count should be zero. For a populated example, see the [agent quick start](docs/quickstart.md). The wheel does not include the repository's test fixtures. On macOS use uv-managed Python if SQLite cannot load extensions.
+Expect a count of zero. Create the bundled sample separately with `knowledgeql --db sample.db demo`. Existing databases remain compatible. Update MCP commands to `python -m knowledgeql` and rename environment variable prefixes from `FACTQL_` to `KNOWLEDGEQL_`.
 
 ## Run the tests locally
 
-Use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After creating the virtual environment, run the activation command for your platform.
+From a checkout of [KnowledgeQL](https://github.com/MarkHungBuddha/KnowledgeQL), use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After creating the virtual environment, run the activation command for your platform.
 
 ```sh
 python -m venv .venv
@@ -40,21 +40,21 @@ python -m unittest discover -s tests -v
 
 ## CLI quick start
 
-Run these commands once from the repository root with a fresh `sample.db`. The first command creates a small fixture with two-dimensional vectors. The CLI opens it read-only. Leave `FACTQL_E5_DIR` unset for this fixture.
+Run these commands once from the repository root with a fresh `sample.db`. The first command creates a small fixture with two-dimensional vectors. Subsequent queries open it read-only. Leave `KNOWLEDGEQL_E5_DIR` unset for this fixture.
 
 ```sh
-python -c "import sqlite3, pathlib, factql; db = sqlite3.connect('sample.db'); factql.initialize(db, 2); db.executescript(pathlib.Path('tests/sample.sql').read_text(encoding='utf8')); db.close()"
-factql --db sample.db schema
-factql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
-factql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
-factql --db sample.db evidence 2
+knowledgeql --db sample.db demo
+knowledgeql --db sample.db schema
+knowledgeql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+knowledgeql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
+knowledgeql --db sample.db evidence 2
 ```
 
-The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `python -m factql` in place of `factql` if needed. Put global options before the command. Use `FACTQL_DB` instead of `--db`, or pass `-` to query or explain to read UTF-8 SQL from stdin. Successful commands print JSON. Errors go to stderr with a nonzero exit code.
+The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `python -m knowledgeql` in place of `knowledgeql` if needed. Put global options before the command. Use `KNOWLEDGEQL_DB` instead of `--db`, or pass `-` to query or explain to read UTF-8 SQL from stdin. Successful commands print JSON. Errors go to stderr with a nonzero exit code.
 
 ## Import and review memories
 
-Only the local CLI writes to the database. The four MCP tools remain read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. FactQL sends the source and **all currently valid memories in the selected group** to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+Only the local CLI writes to the database. The four MCP tools remain read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. KnowledgeQL sends the source and **all currently valid memories in the selected group** to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
 
 For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
 
@@ -62,16 +62,16 @@ For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp)
 llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
 ```
 
-From the repository root, use fresh paths for both files. The new database has group 1 and a 384-dimensional index. Existing FactQL databases get a review table on first successful import. Use an existing group and a compatible encoder.
+From the repository root, use fresh paths for both files. The new database has group 1 and a 384-dimensional index. Existing KnowledgeQL databases get a review table on first successful import. Use an existing group and a compatible encoder.
 
 ```sh
 python -m pip install -r requirements-local.txt
 python scripts/download_e5.py
-factql --db team.db init --theme Storage
+knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
-factql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
-factql --db team.db review
-factql --db team.db review 1
+knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
+knowledgeql --db team.db review
+knowledgeql --db team.db review 1
 ```
 
 Import accepts one nonempty UTF-8 document or transcript up to 64 KiB and at most 32 claims. Keep the whole request within the model context. Review the returned ID, source, exact quotes, types, targets, before values and line diffs. An exact quote proves the text exists, not that the claim follows from it.
@@ -82,30 +82,30 @@ Import accepts one nonempty UTF-8 document or transcript up to 64 KiB and at mos
 | DUPLICATE | Link new evidence to the existing memory without changing its content |
 | SUPERSEDE | End the old version and create a linked successor at the same UTC second |
 
-FactQL compares same-type content within the current group after Unicode NFC and whitespace normalization. The LLM proposes semantic duplicates and explicit replacements. Unknown, repeated or incompatible targets fail validation. If any item is wrong, run `factql --db team.db reject 1` and reimport. Approval is all-or-nothing. Replace 1 with the actual review ID and REVIEWED_SHA256 with the full digest from the reviewed output.
+KnowledgeQL compares same-type content within the current group after Unicode NFC and whitespace normalization. The LLM proposes semantic duplicates and explicit replacements. Unknown, repeated or incompatible targets fail validation. If any item is wrong, run `knowledgeql --db team.db reject 1` and reimport. Approval is all-or-nothing. Replace 1 with the actual review ID and REVIEWED_SHA256 with the full digest from the reviewed output.
 
 ```sh
-factql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
-factql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
-factql --db team.db evidence 1
+knowledgeql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
+knowledgeql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+knowledgeql --db team.db evidence 1
 ```
 
 Vectors are prepared before the write lock. Inside BEGIN IMMEDIATE the writer rechecks the pending digest and group snapshot. A stale batch must be rejected and reimported. A version must have been active for at least one timestamp tick before replacement. One transaction commits the raw source, quoted episodes, links, versions, FTS5, vectors and review state. Failures roll back the batch. Evidence-only approvals need no encoder. Use the returned memory ID for evidence.
 
 Pending and rejected drafts retain plaintext in `memory_reviews` for audit. They are excluded from the query allowlist. The digest binds approval to the reviewed payload. It does not authenticate the reviewer. Restrict database file access.
 
-Run the test command above with `FACTQL_E5_DIR=.venv/e5`, `FACTQL_LLM_PORT=8080` and `FACTQL_LLM=qwen` set in your environment to include the real local pipeline. The default suite uses a loopback test server, fixed vectors and injected database failures.
+Run the test command above with `KNOWLEDGEQL_E5_DIR=.venv/e5`, `KNOWLEDGEQL_LLM_PORT=8080` and `KNOWLEDGEQL_LLM=qwen` set in your environment to include the real local pipeline. The default suite uses a loopback test server, fixed vectors and injected database failures.
 
 ## MCP server
 
-Run `factql --db sample.db serve` over stdio, or let an MCP client start the process. For clients using the following configuration format, replace both paths with absolute paths. On Windows, use a Python executable such as `C:/projects/FactQL/.venv/Scripts/python.exe`.
+Run `knowledgeql --db sample.db serve` over stdio, or let an MCP client start the process. For clients using the following configuration format, replace both paths with absolute paths. On Windows, use a Python executable such as `C:/projects/KnowledgeQL/.venv/Scripts/python.exe`.
 
 ```json
 {
   "mcpServers": {
-    "factql": {
+    "knowledgeql": {
       "command": "/absolute/path/to/.venv/bin/python",
-      "args": ["-m", "factql", "--db", "/absolute/path/to/sample.db", "serve"]
+      "args": ["-m", "knowledgeql", "--db", "/absolute/path/to/sample.db", "serve"]
     }
   }
 }
@@ -118,11 +118,11 @@ Run `factql --db sample.db serve` over stdio, or let an MCP client start the pro
 | `explain_query(sql)` | `explain SQL` | Rewritten SQLite and parameter types. No execution, query plan or embedding inference |
 | `get_evidence(memory_id)` | `evidence ID` | Linked episodes and raw logs, ordered by episode time and ID. Missing memories have `found=false`. Unlinked memories have `found=true` and empty sources |
 
-The host selects one database at startup. No network listener is opened. Connect only trusted clients since queries and evidence can expose original conversations. Treat stored text as untrusted input. For semantic queries, use a database indexed with the matching model and add `--model /absolute/path/to/e5` before `query` or `serve`. The test suite starts real CLI and MCP subprocesses. Setting `FACTQL_E5_DIR` enables the optional model tests on both transports.
+The host selects one database at startup. No network listener is opened. Connect only trusted clients since queries and evidence can expose original conversations. Treat stored text as untrusted input. For semantic queries, use a database indexed with the matching model and add `--model /absolute/path/to/e5` before `query` or `serve`. The test suite starts real CLI and MCP subprocesses. Setting `KNOWLEDGEQL_E5_DIR` enables the optional model tests on both transports.
 
 ## Local semantic search
 
-Install the optional dependencies and download the [quantized multilingual E5 Small model](https://huggingface.co/Xenova/multilingual-e5-small) once. The script checks the SHA-256 of each file at a pinned revision. Inference uses only local files. Set `FACTQL_E5_DIR` to `.venv/e5` before running the tests to include the English and Traditional Chinese integration test.
+Install the optional dependencies and download the [quantized multilingual E5 Small model](https://huggingface.co/Xenova/multilingual-e5-small) once. The script checks the SHA-256 of each file at a pinned revision. Inference uses only local files. Set `KNOWLEDGEQL_E5_DIR` to `.venv/e5` before running the tests to include the English and Traditional Chinese integration test.
 
 ```sh
 python -m pip install -r requirements-local.txt
@@ -134,10 +134,10 @@ Run this example in the project root with a fresh `demo.db`. Only the setup code
 ```python
 from contextlib import closing
 import sqlite3
-from factql import initialize
-from factql.embedding import LocalE5, rebuild_index
-from factql.reader import query_memory
-from factql.transpiler import transpile
+from knowledgeql import initialize
+from knowledgeql.embedding import LocalE5, rebuild_index
+from knowledgeql.reader import query_memory
+from knowledgeql.transpiler import transpile
 
 model = LocalE5(".venv/e5")
 with closing(sqlite3.connect("demo.db")) as db:
@@ -158,9 +158,9 @@ print(transpile(sql, model).sql)
 print(query_memory("demo.db", sql, model))
 ```
 
-[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. FactQL normalizes vectors before binding. Use the same model for indexing and search. Approval updates the index automatically. Rebuild after direct table edits or model changes. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. KnowledgeQL normalizes vectors before binding. Use the same model for indexing and search. Approval updates the index automatically. Rebuild after direct table edits or model changes. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
 
-`transpile` returns SQL and bound parameters for inspection. `query_memory` compiles its input independently and returns tuples. Omit the encoder for queries without SEMANTIC_MATCH. To use another local encoder, implement `dimensions`, `query(text)` and `passage(text)` as in [Encoder](factql/embedding.py).
+`transpile` returns SQL and bound parameters for inspection. `query_memory` compiles its input independently and returns tuples. Omit the encoder for queries without SEMANTIC_MATCH. To use another local encoder, implement `dimensions`, `query(text)` and `passage(text)` as in [Encoder](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/embedding.py).
 
 ## Query entry points
 
@@ -193,7 +193,7 @@ If distributing a single executable becomes a priority, evaluate Go with the [CG
 
 ## v0.1 query syntax
 
-Use extension predicates at the top level of WHERE joined by AND. SEMANTIC_MATCH also supports descending sort order. Qualify columns with aliases and pass arguments by position. The rewriter validates column origins, literal types and ranges, rejects ambiguous references and allocates distinct parameter and CTE names. Each pair shows FactQL followed by SQLite.
+Use extension predicates at the top level of WHERE joined by AND. SEMANTIC_MATCH also supports descending sort order. Qualify columns with aliases and pass arguments by position. The rewriter validates column origins, literal types and ranges, rejects ambiguous references and allocates distinct parameter and CTE names. Each pair shows KnowledgeQL followed by SQLite.
 
 ### 1. Semantic similarity
 
@@ -289,4 +289,4 @@ UNION deduplicates nodes at each depth. The hop limit bounds cycles and IN preve
 2. Open SQLite with [mode=ro](https://sqlite.org/uri.html), load only the designated sqlite-vec extension during startup and disable extension loading immediately. Use query_only, the [SQLite authorizer](https://sqlite.org/c3ref/set_authorizer.html), execution deadlines and row limits.
 3. Phases 0–1 cover storage, fixtures, proposal filtering, version boundaries, vector thresholds, KNN omissions, cycles and read-only enforcement. Phase 2 adds the CLI and MCP tools `describe_schema`, `query_memory`, `explain_query` and `get_evidence`. Phase 3 adds memory extraction, replacement detection and diff review.
 
-Use a trusted database file. The reader accepts a subset of SQLite SELECT, including joins, CTEs, subqueries, common aggregates and FTS5 MATCH. The [AST allowlist](factql/transpiler.py) reserves `fq_` identifiers and rejects caller-supplied placeholders. Use explicit aliases on base memory tables for extension calls. Input is limited to 32,768 characters. By default the reader raises on more than 1,000 rows and checks a two-second SQLite execution budget via a progress handler. This is a cooperative limit and excludes embedding time. Read-only access still exposes all allowed tables, including raw logs.
+Use a trusted database file. The reader accepts a subset of SQLite SELECT, including joins, CTEs, subqueries, common aggregates and FTS5 MATCH. The [AST allowlist](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/transpiler.py) reserves `fq_` identifiers and rejects caller-supplied placeholders. Use explicit aliases on base memory tables for extension calls. Input is limited to 32,768 characters. By default the reader raises on more than 1,000 rows and checks a two-second SQLite execution budget via a progress handler. This is a cooperative limit and excludes embedding time. Read-only access still exposes all allowed tables, including raw logs.

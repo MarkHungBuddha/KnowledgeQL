@@ -1,4 +1,4 @@
-"""Read-only execution for trusted FactQL database files and untrusted queries."""
+"""Read-only execution for trusted KnowledgeQL database files and untrusted queries."""
 
 from contextlib import closing, contextmanager
 from pathlib import Path
