@@ -12,10 +12,10 @@ Phase 3 adds local extraction, review and transactional updates to the SQLite qu
 
 ## Install v0.1.0
 
-KnowledgeQL was previously called FactQL. Activate a fresh Python 3.12+ virtual environment. The PyPI package named `factql` belongs to another project. If KnowledgeQL is not available on PyPI yet, install from source as described below.
+KnowledgeQL was previously called FactQL. Activate a fresh Python 3.12+ virtual environment. The PyPI package named `factql` belongs to another project. Install the verified v0.1.0 source snapshot directly from GitHub. No PyPI account is required.
 
 ```sh
-python -m pip install knowledgeql
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
 python -m pip check
 knowledgeql --db demo.db init
 knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"

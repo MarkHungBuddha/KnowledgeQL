@@ -12,10 +12,10 @@ Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢
 
 ## 安裝 v0.1.0
 
-KnowledgeQL 原名 FactQL。請用 Python 3.12 以上版本建立並啟用獨立的虛擬環境。PyPI 上的 `factql` 是另一個專案。若 PyPI 尚未提供 KnowledgeQL，請先依下節從原始碼安裝。
+KnowledgeQL 原名 FactQL。請用 Python 3.12 以上版本建立並啟用獨立的虛擬環境。PyPI 上的 `factql` 是另一個專案。下方指令會直接從 GitHub 安裝已驗證的 v0.1.0 原始碼，不需要 PyPI 帳號。
 
 ```sh
-python -m pip install knowledgeql
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
 python -m pip check
 knowledgeql --db demo.db init
 knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"

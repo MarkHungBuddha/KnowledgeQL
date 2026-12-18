@@ -6,7 +6,7 @@ English · [繁體中文](quickstart.zh-TW.md) · [README](../README.md)
 
 ## 1. Prepare the demo once
 
-Start in an empty directory with a fresh virtual environment. Keep the same terminal open through step 2. The bundled `demo` refuses to overwrite `agent-demo.db`. The PyPI package `factql` is unrelated. If KnowledgeQL is not available on PyPI yet, run these steps in the repository root and replace `install knowledgeql` with `install -e .`.
+Start in an empty directory with a fresh virtual environment. Keep the same terminal open through step 2. The bundled `demo` refuses to overwrite `agent-demo.db`. The PyPI package `factql` is unrelated. Install the verified v0.1.0 source snapshot directly from GitHub. No PyPI account is required.
 
 **Windows PowerShell**
 
@@ -15,7 +15,7 @@ python -m venv .venv
 $py = (Resolve-Path .venv/Scripts/python.exe).Path
 $db = Join-Path $PWD "agent-demo.db"
 Remove-Item Env:KNOWLEDGEQL_E5_DIR -ErrorAction SilentlyContinue
-& $py -m pip install knowledgeql
+& $py -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
 & $py -m knowledgeql --db "$db" demo
 & $py -m knowledgeql --db "$db" query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 ```
@@ -27,7 +27,7 @@ uv venv --managed-python --python 3.14 --seed .venv
 py="$PWD/.venv/bin/python"
 db="$PWD/agent-demo.db"
 unset KNOWLEDGEQL_E5_DIR
-"$py" -m pip install knowledgeql
+"$py" -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
 "$py" -m knowledgeql --db "$db" demo
 "$py" -m knowledgeql --db "$db" query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 ```
