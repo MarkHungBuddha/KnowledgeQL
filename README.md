@@ -12,16 +12,16 @@ Phase 3 adds local extraction, review and transactional updates to the SQLite qu
 
 ## Install v0.1.0
 
-KnowledgeQL was previously called FactQL. Activate a fresh Python 3.12+ virtual environment. The PyPI package named `factql` belongs to another project. Install the verified v0.1.0 source snapshot directly from GitHub. No PyPI account is required.
+Activate a fresh Python 3.12+ virtual environment. The commands below install the [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl) from GitHub Releases. A [Python source distribution (sdist)](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz) is also available.
 
 ```sh
-python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
 python -m pip check
 knowledgeql --db demo.db init
 knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
 ```
 
-Expect a count of zero. Create the bundled sample separately with `knowledgeql --db sample.db demo`. Existing databases remain compatible. Update MCP commands to `python -m knowledgeql` and rename environment variable prefixes from `FACTQL_` to `KNOWLEDGEQL_`.
+Expect a count of zero. Create the bundled sample separately with `knowledgeql --db sample.db demo`. Existing databases remain compatible. Launch MCP with `python -m knowledgeql` and use `KNOWLEDGEQL_DB` and `KNOWLEDGEQL_E5_DIR` for configuration.
 
 ## Run the tests locally
 

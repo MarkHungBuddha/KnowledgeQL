@@ -12,16 +12,16 @@ Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢
 
 ## 安裝 v0.1.0
 
-KnowledgeQL 原名 FactQL。請用 Python 3.12 以上版本建立並啟用獨立的虛擬環境。PyPI 上的 `factql` 是另一個專案。下方指令會直接從 GitHub 安裝已驗證的 v0.1.0 原始碼，不需要 PyPI 帳號。
+請先建立並啟用 Python 3.12 以上版本的虛擬環境。以下指令會從 GitHub Release 安裝 [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl)。也可下載 [Python 原始碼發行檔（sdist）](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz)。
 
 ```sh
-python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
 python -m pip check
 knowledgeql --db demo.db init
 knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
 ```
 
-新資料庫的記憶筆數應為 0。若要查詢內建範例，請用另一個檔名執行 `knowledgeql --db sample.db demo`。舊資料庫可繼續使用，請將 MCP 啟動指令改為 `python -m knowledgeql`，並將環境變數前綴從 `FACTQL_` 改成 `KNOWLEDGEQL_`。
+新資料庫的記憶筆數應為 0。若要查詢內建範例，請用另一個檔名執行 `knowledgeql --db sample.db demo`。既有資料庫可繼續使用。MCP 用戶端請使用 `python -m knowledgeql` 啟動，環境變數為 `KNOWLEDGEQL_DB` 和 `KNOWLEDGEQL_E5_DIR`。
 
 ## 在本機執行測試
 

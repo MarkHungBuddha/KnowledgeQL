@@ -6,7 +6,7 @@
 
 ## 1. 建立範例資料庫
 
-請在空白目錄建立新的虛擬環境，並在同一個終端機完成第二步。`demo` 會使用套件內建的範例，不會覆寫既有的 `agent-demo.db`。PyPI 上的 `factql` 是另一個專案。下方指令會直接從 GitHub 安裝已驗證的 v0.1.0 原始碼，不需要 PyPI 帳號。
+請在空白目錄建立新的虛擬環境，並在同一個終端機完成第二步。`demo` 會使用套件內建的範例，不會覆寫既有的 `agent-demo.db`。以下指令會從 GitHub Release 安裝 [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl)。也可下載 [Python 原始碼發行檔（sdist）](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz)。
 
 **Windows PowerShell**
 
@@ -15,7 +15,7 @@ python -m venv .venv
 $py = (Resolve-Path .venv/Scripts/python.exe).Path
 $db = Join-Path $PWD "agent-demo.db"
 Remove-Item Env:KNOWLEDGEQL_E5_DIR -ErrorAction SilentlyContinue
-& $py -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
+& $py -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
 & $py -m knowledgeql --db "$db" demo
 & $py -m knowledgeql --db "$db" query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 ```
@@ -27,7 +27,7 @@ uv venv --managed-python --python 3.14 --seed .venv
 py="$PWD/.venv/bin/python"
 db="$PWD/agent-demo.db"
 unset KNOWLEDGEQL_E5_DIR
-"$py" -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/929a00c7d49e9ef24e695603d17e6a4e9bdcd57e.zip"
+"$py" -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
 "$py" -m knowledgeql --db "$db" demo
 "$py" -m knowledgeql --db "$db" query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 ```
