@@ -4,47 +4,22 @@
 
 English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.zh-TW.md) · [Development roadmap (Traditional Chinese)](docs/roadmap.zh-TW.md)
 
-**[Quick start for Codex, Claude Code, GitHub Copilot and Grok Build](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md)** · Try a sample decision and verify its source without downloading a model.
+**[Quick start](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md)** · Look up a sample decision and its source in a local web page without downloading a model, or let Codex, Claude Code, GitHub Copilot and Grok Build query the same data.
 
-KnowledgeQL lets people and AI agents query memory with SQL. To find out which database a team chose on a given date, exclude proposals, select the decision in effect that day, and follow its source links to the original conversation.
+KnowledgeQL stores a project's decisions, proposals, rules and facts as memories, each linked to the original record. Someone taking over a project can find what is in use now, what came before, which proposals have not passed, and which record supports each answer.
 
-Phase 3 adds local extraction, review and transactional updates to the SQLite query engine. Local multilingual embeddings are optional. The default test suite uses fixed vectors.
+It is for developers who keep project knowledge on their own computer. Most people browse, import and review in a local web page. People who know SQL can use the CLI, and AI agents query through read-only MCP tools. People and agents read the same data, so they get the same versions and sources. The database stays on your computer. Imports mask sensitive text first and reach only the model server you name on 127.0.0.1, after you confirm.
 
-## Install v0.1.0
+## Start with the local web page (v0.2 development snapshot)
 
-Activate a fresh Python 3.12+ virtual environment. The commands below install the [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl) from GitHub Releases. A [Python source distribution (sdist)](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz) is also available.
-
-```sh
-python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
-python -m pip check
-knowledgeql --db demo.db init
-knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
-```
-
-Expect a count of zero. Create the bundled sample separately with `knowledgeql --db sample.db demo`. Existing databases remain compatible. Launch MCP with `python -m knowledgeql` and use `KNOWLEDGEQL_DB` and `KNOWLEDGEQL_E5_DIR` for configuration.
-
-## Run the tests locally
-
-From a checkout of [KnowledgeQL](https://github.com/MarkHungBuddha/KnowledgeQL), use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After creating the virtual environment, run the activation command for your platform.
+The web page is part of v0.2, which has not been released. The v0.1.0 release does not include it. In a Python 3.12+ virtual environment, install the GitHub snapshot and open the sample:
 
 ```sh
-python -m venv .venv
-```
-
-On macOS, use `uv venv --managed-python --python 3.14 --seed .venv` instead of the command above if your Python lacks SQLite extension support. Run `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
-
-```sh
-python -m pip install -e .
-python -m unittest discover -s tests -v
-```
-
-## Browse a local knowledge base (v0.2 development build)
-
-The browser is not in the v0.1.0 release. Install from a checkout with `python -m pip install .` (or `-e .` as above), then run:
-
-```sh
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/ad56eea0d7e07e7b69e74f6e93eef18a98b004b2.zip"
 knowledgeql browse --demo
 ```
+
+To develop from a checkout, use `python -m pip install -e .` instead. See [Run the tests locally](#run-the-tests-locally).
 
 The command builds a synthetic Traditional Chinese knowledge base in a temporary folder: 8 themes, 41 memories and 29 source records, covering decisions, proposals, rules, facts, knowledge gaps, hypotheses, replaced versions and withdrawn proposals. It serves the page on 127.0.0.1, opens your default browser and prints the address with a per-launch token. Press Ctrl+C to stop; the sample database is deleted on exit. Use `--port 8765` for a fixed port and `--no-open` to skip the browser. No model, API key or online service is needed.
 
@@ -83,20 +58,6 @@ The page uses fixed-parameter queries that Python callers can use too. Each meth
 | `list_themes()`, `get_theme(id)`, `recent_changes(limit)`, `overview()` | Theme counts and relations, additions and replacements, and a home-page summary |
 
 Keywords of three or more characters use the FTS5 trigram index. One- and two-character keywords, common in Chinese, use a literal substring match. Every keyword must appear. The [MCP server](#mcp-server) exposes `search_current`, `get_memory`, `get_history` and `get_excerpt` with the same results.
-
-## CLI quick start
-
-Run these commands once from the repository root with a fresh `sample.db`. The first command creates a small fixture with two-dimensional vectors. Subsequent queries open it read-only. Leave `KNOWLEDGEQL_E5_DIR` unset for this fixture.
-
-```sh
-knowledgeql --db sample.db demo
-knowledgeql --db sample.db schema
-knowledgeql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
-knowledgeql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
-knowledgeql --db sample.db evidence 2
-```
-
-The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `python -m knowledgeql` in place of `knowledgeql` if needed. Put global options before the command. Use `KNOWLEDGEQL_DB` instead of `--db`, or pass `-` to query or explain to read UTF-8 SQL from stdin. Successful commands print JSON. Errors go to stderr with a nonzero exit code.
 
 ## Import and review memories
 
@@ -237,6 +198,33 @@ knowledgeql --db team-v2.db confirm-legacy --all
 **The old file and its backups still hold plain text.** The original file and any backup or copy of it keep every raw log in plain text; conversion does not change or delete them. What the new file keeps follows `retention` in the plan: the default `excerpts` keeps only quotes found word for word in their raw log plus a reference and SHA-256 for each raw log; `full` keeps the linked raw logs in full. Old labels such as "Revision" become references, not quotes. `check`, `upgrade-plan` and `upgrade` say so on stderr or in the JSON `notice`. Once the new file works, decide how long to keep the original and its backups, and restrict access to them.
 
 v0.1.0 can query the converted file, so you can go back to it. Do not import or approve with v0.1.0 in the new file, because it ignores pending memories.
+
+## Install the v0.1.0 release
+
+If you only need the CLI and MCP, you can also install the v0.1.0 release. Activate a fresh Python 3.12+ virtual environment. The commands below install the [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl) from GitHub Releases. A [Python source distribution (sdist)](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz) is also available.
+
+```sh
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
+python -m pip check
+knowledgeql --db demo.db init
+knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
+```
+
+Expect a count of zero. Create the bundled sample separately with `knowledgeql --db sample.db demo`. Existing databases remain compatible. Launch MCP with `python -m knowledgeql` and use `KNOWLEDGEQL_DB` and `KNOWLEDGEQL_E5_DIR` for configuration.
+
+## CLI quick start
+
+Run these commands once from the repository root with a fresh `sample.db`. The first command creates a small fixture with two-dimensional vectors. Subsequent queries open it read-only. Leave `KNOWLEDGEQL_E5_DIR` unset for this fixture.
+
+```sh
+knowledgeql --db sample.db demo
+knowledgeql --db sample.db schema
+knowledgeql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+knowledgeql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
+knowledgeql --db sample.db evidence 2
+```
+
+The query returns `{"columns": ["id", "content"], "rows": [[2, "SQLite"]]}`. Run `python -m knowledgeql` in place of `knowledgeql` if needed. Put global options before the command. Use `KNOWLEDGEQL_DB` instead of `--db`, or pass `-` to query or explain to read UTF-8 SQL from stdin. Successful commands print JSON. Errors go to stderr with a nonzero exit code.
 
 ## MCP server
 
@@ -442,3 +430,20 @@ UNION deduplicates nodes at each depth. The hop limit bounds cycles and IN preve
 3. Phases 0–1 cover storage, fixtures, proposal filtering, version boundaries, vector thresholds, KNN omissions, cycles and read-only enforcement. Phase 2 adds the CLI and MCP tools `describe_schema`, `query_memory`, `explain_query` and `get_evidence`. Phase 3 adds memory extraction, replacement detection and diff review.
 
 Use a trusted database file. The reader accepts a subset of SQLite SELECT, including joins, CTEs, subqueries, common aggregates and FTS5 MATCH. The [AST allowlist](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/transpiler.py) reserves `fq_` identifiers and rejects caller-supplied placeholders. Use explicit aliases on base memory tables for extension calls. Input is limited to 32,768 characters. By default the reader raises on more than 1,000 rows and checks a two-second SQLite execution budget via a progress handler. This is a cooperative limit and excludes embedding time. Read-only access still exposes all allowed tables, including raw logs.
+
+## Run the tests locally
+
+From a checkout of [KnowledgeQL](https://github.com/MarkHungBuddha/KnowledgeQL), use Python 3.12+ with SQLite built with FTS5 and loadable extensions. After creating the virtual environment, run the activation command for your platform.
+
+```sh
+python -m venv .venv
+```
+
+On macOS, use `uv venv --managed-python --python 3.14 --seed .venv` instead of the command above if your Python lacks SQLite extension support. Run `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
+
+```sh
+python -m pip install -e .
+python -m unittest discover -s tests -v
+```
+
+The default test suite uses fixed vectors and needs no model download.

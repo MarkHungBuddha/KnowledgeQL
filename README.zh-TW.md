@@ -4,47 +4,22 @@
 
 [English](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.md) · 繁體中文 · [開發計畫](docs/roadmap.zh-TW.md)
 
-**[Codex、Claude Code、GitHub Copilot 與 Grok Build 快速上手](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.zh-TW.md)** · 免下載模型，先用範例查詢決策、核對原文。
+**[快速上手](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.zh-TW.md)** · 免下載模型，在本機網頁查範例的決策和原文，或讓 Codex、Claude Code、GitHub Copilot 與 Grok Build 查同一份資料。
 
-KnowledgeQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
+KnowledgeQL 把專案裡的決策、提案、規則和事實存成記憶，每筆都連回當時的原文。接手專案的人能查出現在採用什麼、之前用什麼、哪個方案還沒通過，以及根據哪段紀錄。
 
-Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或唯讀的 MCP 工具執行。預設測試使用固定向量。
+適合在自己電腦上管理專案知識的開發者。一般使用者在本機網頁瀏覽、匯入和審核，熟悉 SQL 的人用 CLI，AI Agent 透過唯讀的 MCP 工具查詢。人和 Agent 查的是同一份資料，版本和來源一致。資料庫存在本機，匯入時先遮蔽敏感文字，確認後才送到 127.0.0.1 上你指定的模型服務。
 
-## 安裝 v0.1.0
+## 從本機網頁開始（v0.2 開發快照）
 
-請先建立並啟用 Python 3.12 以上版本的虛擬環境。以下指令會從 GitHub Release 安裝 [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl)。也可下載 [Python 原始碼發行檔（sdist）](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz)。
-
-```sh
-python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
-python -m pip check
-knowledgeql --db demo.db init
-knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
-```
-
-新資料庫的記憶筆數應為 0。若要查詢內建範例，請用另一個檔名執行 `knowledgeql --db sample.db demo`。既有資料庫可繼續使用。MCP 用戶端請使用 `python -m knowledgeql` 啟動，環境變數為 `KNOWLEDGEQL_DB` 和 `KNOWLEDGEQL_E5_DIR`。
-
-## 在本機執行測試
-
-請在 [KnowledgeQL](https://github.com/MarkHungBuddha/KnowledgeQL) 專案根目錄使用 Python 3.12 以上版本，確認 SQLite 支援 FTS5 和載入擴充套件。建立虛擬環境後，依作業系統執行對應的啟用指令。
+網頁屬於 v0.2，尚未發行，v0.1.0 發行版沒有這個功能。請在 Python 3.12 以上版本的虛擬環境中，從 GitHub 快照安裝後開啟範例：
 
 ```sh
-python -m venv .venv
-```
-
-若 macOS 的 Python 無法載入 SQLite 擴充套件，請改用 `uv venv --managed-python --python 3.14 --seed .venv` 建立虛擬環境。啟用環境時，在 Windows PowerShell 執行 `.\.venv\Scripts\Activate.ps1`，在 macOS 或 Linux 執行 `source .venv/bin/activate`。
-
-```sh
-python -m pip install -e .
-python -m unittest discover -s tests -v
-```
-
-## 在本機瀏覽知識庫（v0.2 開發版）
-
-v0.1.0 發行版沒有這個功能。請在專案目錄用 `python -m pip install .`（或上一節的 `-e .`）安裝，再執行：
-
-```sh
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/ad56eea0d7e07e7b69e74f6e93eef18a98b004b2.zip"
 knowledgeql browse --demo
 ```
+
+在專案目錄開發時，可改用 `python -m pip install -e .`，詳見[在本機執行測試](#在本機執行測試)。
 
 指令會在暫存資料夾建立一份繁中合成知識庫，共 8 個主題、41 筆記憶和 29 份原始紀錄，涵蓋決策、提案、規則、事實、資料缺口、假設、被取代的舊版和撤回的提案。網頁只在 127.0.0.1 提供服務，啟動後會開啟預設瀏覽器，並在終端機印出含本次啟動存取碼的網址。按 Ctrl+C 停止，範例資料庫會一併刪除。加上 `--port 8765` 可固定連接埠，`--no-open` 則不自動開啟瀏覽器。不需要模型、API 金鑰或任何線上服務。
 
@@ -83,20 +58,6 @@ knowledgeql --db project.db --model .venv/e5 browse
 | `list_themes()`、`get_theme(id)`、`recent_changes(limit)`、`overview()` | 主題筆數與關聯、新增和取代紀錄，以及首頁摘要 |
 
 三個字以上的關鍵字使用 FTS5 trigram 索引，一、兩個字的關鍵字（中文很常見）改用字面比對。多個關鍵字都要出現才算符合。[MCP 伺服器](#mcp-伺服器)也提供 `search_current`、`get_memory`、`get_history` 和 `get_excerpt`，結果和網頁相同。
-
-## 試用 CLI
-
-請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。試用這組資料時，若已設定 `KNOWLEDGEQL_E5_DIR`，請先取消設定。
-
-```sh
-knowledgeql --db sample.db demo
-knowledgeql --db sample.db schema
-knowledgeql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
-knowledgeql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
-knowledgeql --db sample.db evidence 2
-```
-
-查詢會回傳 `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`。也可以用 `python -m knowledgeql` 取代 `knowledgeql`。共用選項要放在子指令之前。可用環境變數 `KNOWLEDGEQL_DB` 取代 `--db`。若要從標準輸入讀取 UTF-8 SQL，請在 query 或 explain 後面加上 `-`。成功時輸出 JSON，失敗時會將錯誤訊息寫入標準錯誤輸出，並回傳非零結束碼。
 
 ## 匯入與審核記憶
 
@@ -240,6 +201,33 @@ knowledgeql --db team-v2.db confirm-legacy --all
 **舊檔和備份仍有明文。** 原檔和它的任何備份或複本都以明文保存全部原始紀錄，轉換不會改動或刪除它們。新檔依計畫裡的 `retention` 決定：預設 `excerpts` 只留逐字出現在原文的片段，以及每份原始紀錄的參照和 SHA-256；改成 `full` 才會完整保留連結到的原始紀錄。舊版的標籤（例如「Revision」）不會變成摘錄，只當作來源參照。`check`、`upgrade-plan` 和 `upgrade` 都會在 stderr 或 JSON 的 `notice` 說明這兩點。確認新檔可用後，請自行決定原檔和備份要留多久，並限制存取權限。
 
 v0.1.0 也能查詢轉換後的新檔，需要退回舊版時可以直接讀取。請不要用 v0.1.0 對新檔匯入或核准，舊版不會遵守 pending 的限制。
+
+## 安裝 v0.1.0 發行版
+
+只需要 CLI 和 MCP 時，也可以安裝已發行的 v0.1.0。請先建立並啟用 Python 3.12 以上版本的虛擬環境。以下指令會從 GitHub Release 安裝 [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl)。也可下載 [Python 原始碼發行檔（sdist）](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz)。
+
+```sh
+python -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
+python -m pip check
+knowledgeql --db demo.db init
+knowledgeql --db demo.db query "SELECT count(*) FROM current_memories"
+```
+
+新資料庫的記憶筆數應為 0。若要查詢內建範例，請用另一個檔名執行 `knowledgeql --db sample.db demo`。既有資料庫可繼續使用。MCP 用戶端請使用 `python -m knowledgeql` 啟動，環境變數為 `KNOWLEDGEQL_DB` 和 `KNOWLEDGEQL_E5_DIR`。
+
+## 試用 CLI
+
+請在專案根目錄執行以下指令。第一次執行前，請確認 `sample.db` 尚未建立。第一行會建立含二維向量的測試資料庫，後續 CLI 指令都以唯讀模式開啟。試用這組資料時，若已設定 `KNOWLEDGEQL_E5_DIR`，請先取消設定。
+
+```sh
+knowledgeql --db sample.db demo
+knowledgeql --db sample.db schema
+knowledgeql --db sample.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
+knowledgeql --db sample.db explain "SELECT m.id FROM memories m WHERE VALID_AT(m.valid_from, m.valid_to, '2026-06-01')"
+knowledgeql --db sample.db evidence 2
+```
+
+查詢會回傳 `{"columns": ["id", "content"], "rows": [[2, "SQLite"]]}`。也可以用 `python -m knowledgeql` 取代 `knowledgeql`。共用選項要放在子指令之前。可用環境變數 `KNOWLEDGEQL_DB` 取代 `--db`。若要從標準輸入讀取 UTF-8 SQL，請在 query 或 explain 後面加上 `-`。成功時輸出 JSON，失敗時會將錯誤訊息寫入標準錯誤輸出，並回傳非零結束碼。
 
 ## MCP 伺服器
 
@@ -445,3 +433,20 @@ UNION 合併同一深度的重複節點，跳數上限讓環路停下來，IN �
 3. Phase 0–1 先建表與測試資料，驗證提案排除、版本交界、向量門檻、KNN 漏查、環路與唯讀限制。Phase 2 提供 CLI 和 MCP 工具 `describe_schema`、`query_memory`、`explain_query` 和 `get_evidence`。Phase 3 支援記憶拆分、版本取代偵測與差異審核。
 
 請使用來源可信的資料庫檔案。唯讀介面支援部分 SQLite SELECT 語法，包括聯結、CTE、子查詢、常用聚合函式與 FTS5 MATCH。[AST 白名單](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/transpiler.py) 保留 `fq_` 開頭的識別字，不接受使用者提供的參數預留位置。使用擴充函式時，請替記憶資料表明確指定別名。輸入上限為 32,768 個字元。預設超過 1,000 筆就會回報錯誤。SQLite 會定期檢查執行時間是否超過兩秒，實際中止時間可能較晚，向量化時間另計。唯讀介面仍可讀取白名單內的所有資料表，包括原始紀錄。
+
+## 在本機執行測試
+
+請在 [KnowledgeQL](https://github.com/MarkHungBuddha/KnowledgeQL) 專案根目錄使用 Python 3.12 以上版本，確認 SQLite 支援 FTS5 和載入擴充套件。建立虛擬環境後，依作業系統執行對應的啟用指令。
+
+```sh
+python -m venv .venv
+```
+
+若 macOS 的 Python 無法載入 SQLite 擴充套件，請改用 `uv venv --managed-python --python 3.14 --seed .venv` 建立虛擬環境。啟用環境時，在 Windows PowerShell 執行 `.\.venv\Scripts\Activate.ps1`，在 macOS 或 Linux 執行 `source .venv/bin/activate`。
+
+```sh
+python -m pip install -e .
+python -m unittest discover -s tests -v
+```
+
+預設測試使用固定向量，不需要下載模型。

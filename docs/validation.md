@@ -54,7 +54,7 @@ The last command includes medium findings and may exit nonzero. Review each find
 
 ## v0.2 preview checks
 
-Checks for `knowledgeql browse --demo` fall into automated tests, browser checks and user trials. The first two ran on 2026-12-20 on Windows 11 with Python 3.14.7. User trials have not started.
+Checks for `knowledgeql browse --demo` fall into automated tests, browser checks and user trials. The first two ran on 2026-12-20 on Windows 11 with Python 3.14.7. The trial result is at the end of this section.
 
 | Area | Method | Result |
 | --- | --- | --- |
@@ -73,7 +73,7 @@ Acceptance questions, with what the page should show:
 4. Which record proves the change? (#2's excerpt 本機資料庫改用 SQLite，取代 PostgreSQL。 from record #2)
 5. Why did the database change? (Not recorded. #2's excerpt states only the decision, and gap #5 in the same theme says the reason was not written down and has no source. Searching 為什麼 returns nothing)
 
-**Pending:** the five-person trial in the [roadmap](roadmap.zh-TW.md) has not run. There are no user test results yet.
+**Five-person trial:** on 2026-12-20 the user reported that the five-person trial in the [roadmap](roadmap.zh-TW.md) passed. Per-person completion times, mistakes and requests for help are not recorded in this document.
 
 ## v0.2 B1: old and new database formats
 
@@ -124,3 +124,71 @@ Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_
 | Old format | Evidence from v0.1 files still returns the full text, reported as `full` | Pass |
 
 All 92 tests pass. The difference between clearing rows, leftovers inside the file and copies outside it is in the [README](../README.md#retention-and-clearing).
+
+## v0.2 B4: search and compatibility
+
+Checked on 2026-12-20 with Windows 11, Python 3.14.7 and synthetic data. The automated tests are in [test_browse.py](../tests/test_browse.py). A development wheel was also installed in a separate folder and the page checked in a browser. After fixes for whole-record protection and chained filters, the server was started again from the checkout and rechecked.
+
+| Check | Result |
+| --- | --- |
+| Short terms and retention | The Traditional Chinese sample was converted to both `excerpts` and `full`. 備 and 備份 find #8, 登入 finds #25. The HTTP response for #2's excerpt contains neither DuckDB nor the migration script from the same record. |
+| v0.1 files | A file made with the v0.1.0 wheel can be searched without E5, and #1 to #2 history shows. The home page shows the file name, v0.1, read-only, keyword search and the plain-text notice. Without a `verbatim` column, "Revision" is still recognised as a label only. |
+| Whole-record protection | With a test file whose episode is the whole raw log, `get_excerpt` reports `whole_record` for both v0.1 and converted `full` files. The response does not contain the text, and the page says why it is not shown. |
+| Filter, then rank | With fixed vectors and a limit of 1, type, status and theme each exclude a higher-ranked item that does not match. A missing model folder, a dimension mismatch, a failed inference or candidates without vectors fall back to keyword search. |
+| Desktop 1440×900 | The default search for 備份 lists decision #8 and rule #9. After switching to local E5 and searching 資料庫備份, choosing 決策 and 資料儲存 in quick succession keeps both filters and lists only current #8 and #2. |
+| Phone 375×812 | With semantic ranking, searching 登入 explains that short terms still match literally. #25 is a current decision and #27 an unapproved proposal. #25 shows its excerpt and three versions. Switching 資料庫備份 to past versions keeps the type and theme and lists #6, #7 and #1. No checked search or detail page overflows horizontally. |
+
+**Close is not the same as correct.** With local E5, searching 資料如何備援 ranks login fallback #25 first. The page labels it a search result and asks readers to check its status and source. On the 24-case retrieval benchmark, filter then rank finds the right first result in 15 cases and a right result in the top five in 21, above the floor of 20.
+
+Of 98 tests, 93 pass and 5 are skipped. With E5, Qwen and the v0.1.0 Python set, all 98 pass. Bandit (`-lll`) reports no high-severity issue and `node --check knowledgeql/web/app.js` passes. [CI](../.github/workflows/ci.yml) adds an Ubuntu, Python 3.14 environment that installs the v0.1.0 wheel with a pinned SHA-256 and runs `ReleaseFileTests`. That test has run locally on its own.
+
+The page stayed read-only for B4. An optional web import was added afterwards.
+
+## v0.2 web import
+
+Checked on 2026-12-20 with Windows 11, Python 3.14.7 and synthetic data. The web page and the CLI share the preview and staging steps in [write.py](../knowledgeql/write.py). The HTTP tests are in [test_web_import.py](../tests/test_web_import.py).
+
+| Check | Result |
+| --- | --- |
+| Read-only by default | Without `browse --llm`, import POSTs return 405. The bundled sample and v0.1 files refuse to enable imports. |
+| Request limits | Imports are refused on a wrong Host, Origin, session, same-origin check or custom header. Extra file paths, SQL, models, destinations and rule files are refused, as are invalid UTF-8, empty files, NUL bytes and sources over 64 KiB. |
+| Masking and cancel | The source holds a key, an IP, an internal URL, a customer code and text masked by hand, and an existing memory holds an IP. The preview shows only placeholders. After cancelling, the model has received 0 requests and the database bytes are unchanged. |
+| Confirm and draft | Changing the text, the extra masks or the theme data, or using an expired digest, never calls the model. Sending the same digest twice creates one pending draft. The source and memories the model receives match the masked preview. When the model returns a planted value, the database is unchanged and the response does not repeat it. |
+| Browser, desktop 1440×900 | Previewed 6 candidates in 資料儲存. Went back, masked SQLite as well, saw all three candidates use the same placeholder, then cancelled. Pasted text into 匯入練習, confirmed, and local Qwen created draft #2. |
+| Browser, phone 375×812 | Chose a synthetic text file, checked the destination, retention and 0 candidates in 匯入練習, confirmed, and local Qwen created draft #1. Neither size overflows horizontally. CLI `review` lists #1 and #2, both unapproved. |
+
+Of 104 tests, 99 pass and 5 are skipped. With local E5, Qwen and the v0.1.0 Python set, all 104 pass. Retrieval benchmark, filter then rank: 15/24 first, 21/24 in the top five. Bandit (`-lll`) reports no high-severity issue. `app.js` and `import.js` pass `node --check`.
+
+## v0.2 B5: sources and original documents
+
+Checked on 2026-12-20 with Windows 11, Python 3.14.7 and synthetic data. The automated tests are in [test_sources.py](../tests/test_sources.py), [test_web_import.py](../tests/test_web_import.py) and [test_browse.py](../tests/test_browse.py).
+
+| Check | Result |
+| --- | --- |
+| Preview and review | Title, team and location go through the masking rules. Changing source details invalidates the digest. Model requests carry no extra source details. Rejecting clears the draft's source details, and a failure during approval rolls back the whole transaction. |
+| Sources and memories | One source can link a decision and a proposal, and one memory can cite two sources. Source lists and detail pages never contain raw log text. v0.1 files and format 2 files without the source metadata table can be queried, with missing fields left blank. |
+| Original links | Links that are not HTTPS, or carry credentials, internal hosts, IPs or likely secrets, are refused. Synthetic Slack, Jira and Confluence links check format detection, and new-tab links use the right target and `noopener noreferrer`. No external platform was signed in to, and access to a real workspace was not tested. |
+| Browser, desktop 1440×900 | From #29, opened the 介面討論 source dated 8 April and found decision #29 and rule #31. Choosing a file whose SHA-256 does not match source #2 shows nothing; the original file for #9 matches and shows its text. A Jira issue key found one source. |
+| Browser, phone 375×812 | On the sources page, told apart a current decision, an unapproved proposal and a rule, then went back to the SQLite decision. In an import, previewed a Confluence page, went back to change it to a Slack permalink, and local Qwen created the draft. No checked page overflows horizontally at either size. |
+| After approval | In a test database, checked draft #1 from the CLI and approved it; local E5 built the vectors. Slack channel C1234 finds source #30, listing decision #42 and proposal #43 separately. The message URL from #42 matches the one submitted. |
+| Install | A development wheel installed in a separate folder has all static files. The sample lists 29 sources, #29 shows its discussion date and source #2 has three memories. |
+
+Of 112 tests, 107 pass and 5 are skipped. With E5, Qwen and the v0.1.0 Python set, all 112 pass. Retrieval benchmark, filter then rank: 15/24 first, 21/24 in the top five. Bandit (`-lll`) reports no high-severity issue. All three web JavaScript modules pass `node --check`.
+
+## v0.2 web review (2026-12-20)
+
+- Reproduced a failed import with local Qwen in a separate test database. For 年底前完成資料遷移到mongodb, with or without a final newline, the quote came back with one extra period. After the fix the excerpt matches the source exactly. Tests also confirm the repair is not applied to a repeated line, part of a line, a different case or different surrounding text.
+- In the built-in browser at 1440×900, created a draft from meeting notes, cancelled once after checking, then approved #1. Local E5 built the vectors. Memory #42 leads back to source #30's excerpt and is still a proposal.
+- At 375×812, opened the two pending drafts from the navigation, confirmed rejecting #2, and the list then showed only #1. No checked list or review page overflows horizontally at either size.
+- Also checked: review off by default, origin and session checks, wrong digests, resubmission, stale drafts, no E5, the first vector, and that a decided draft's text cannot be read again. The full suite with local Qwen on port 8082, E5 and the v0.1.0 Python passes all 116 tests. Bandit reports no high-severity issue and the three JavaScript modules pass the syntax check. Retrieval benchmark, filter then rank: 15/24 first, 21/24 in the top five.
+
+## v0.2 development snapshot install (2026-12-20)
+
+The README and quick start now install the development build from a GitHub snapshot. The source archive for commit `ad56eea` was installed in a separate virtual environment and only the installed package was checked.
+
+- `pip check` reports no problem and the web static files are all present.
+- The quick start's `demo` query returns #2 SQLite, `evidence 2` returns the full raw log, and `check` reports format v0.2 with retention `full`.
+- `browse --demo --no-open` listens only on 127.0.0.1. The address with the token redirects and sets the cookie, and the home page then returns 200.
+- The CLI prints JSON with spaces after commas and colons, as v0.1.0 did. The sample output in the README and quick start now matches.
+
+With local Qwen, E5 and the v0.1.0 Python set, all 116 tests pass.

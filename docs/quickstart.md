@@ -1,12 +1,12 @@
-# KnowledgeQL × Codex, Claude Code, Copilot & Grok
+# KnowledgeQL quick start
 
 English · [繁體中文](quickstart.zh-TW.md) · [README](../README.md)
 
-**Which database did the team choose?** Ask your coding agent to find the current decision and quote the source. The demo uses synthetic records. You need Python 3.12+ and one local client. No model download or KnowledgeQL API key is required.
+**Which database did the team choose?** Find the current decision and the sentence behind it in a local web page, then let Codex, Claude Code, GitHub Copilot or Grok Build query the same data. The demo uses synthetic records. You need Python 3.12+, plus one local client to connect an agent. No model download or KnowledgeQL API key is required.
 
 ## 1. Prepare the demo once
 
-Start in an empty directory with a fresh virtual environment. Keep the same terminal open through step 2. The bundled `demo` refuses to overwrite `agent-demo.db`. The commands below install the [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl) from GitHub Releases. A [Python source distribution (sdist)](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0.tar.gz) is also available.
+Start in an empty directory with a fresh virtual environment. Keep the same terminal open for the remaining steps. The bundled `demo` refuses to overwrite `agent-demo.db`. The commands below install the v0.2 development build from a GitHub snapshot (commit `ad56eea`, not yet released). The web page and MCP both use it. If you only need MCP, you can install the released [KnowledgeQL v0.1.0 wheel](https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl) instead.
 
 **Windows PowerShell**
 
@@ -15,7 +15,7 @@ python -m venv .venv
 $py = (Resolve-Path .venv/Scripts/python.exe).Path
 $db = Join-Path $PWD "agent-demo.db"
 Remove-Item Env:KNOWLEDGEQL_E5_DIR -ErrorAction SilentlyContinue
-& $py -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
+& $py -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/ad56eea0d7e07e7b69e74f6e93eef18a98b004b2.zip"
 & $py -m knowledgeql --db "$db" demo
 & $py -m knowledgeql --db "$db" query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 ```
@@ -27,7 +27,7 @@ uv venv --managed-python --python 3.14 --seed .venv
 py="$PWD/.venv/bin/python"
 db="$PWD/agent-demo.db"
 unset KNOWLEDGEQL_E5_DIR
-"$py" -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl"
+"$py" -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/archive/ad56eea0d7e07e7b69e74f6e93eef18a98b004b2.zip"
 "$py" -m knowledgeql --db "$db" demo
 "$py" -m knowledgeql --db "$db" query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 ```
@@ -35,10 +35,37 @@ unset KNOWLEDGEQL_E5_DIR
 Check that the query returns
 
 ```json
-{"columns":["id","content"],"rows":[[2,"SQLite"]]}
+{"columns": ["id", "content"], "rows": [[2, "SQLite"]]}
 ```
 
-## 2. Choose one client
+## 2. Look it up in the local web page
+
+**Windows PowerShell**
+
+```powershell
+& $py -m knowledgeql browse --demo
+```
+
+**macOS / Linux**
+
+```bash
+"$py" -m knowledgeql browse --demo
+```
+
+Your browser opens a page served only on 127.0.0.1, and the terminal prints the address with a per-launch token. This is a separate synthetic sample in Traditional Chinese, kept in a temporary folder and unrelated to `agent-demo.db`. Try to answer the four questions below. Open a memory to see its version history and source excerpt.
+
+| Question | Expected answer |
+| --- | --- |
+| Which database is in use now? | SQLite, the current decision |
+| What was used before? | PostgreSQL, replaced |
+| Has DuckDB been approved? | No, it is still a proposal |
+| Which sentence shows the database changed? | 「本機資料庫改用 SQLite，取代 PostgreSQL。」 ("The local database switches to SQLite, replacing PostgreSQL.") |
+
+The record does not say why PostgreSQL was replaced, and the page does not make up a reason. Press Ctrl+C to stop. The sample database is deleted on exit.
+
+To open your own database, import and review, see [Start with the local web page](../README.md#start-with-the-local-web-page-v02-development-snapshot) and [Import and review memories](../README.md#import-and-review-memories) in the README.
+
+## 3. Choose one client
 
 The variables hold absolute paths. Run only the command for your client. It starts KnowledgeQL over stdio, so you do not need a separate server terminal. If `knowledgeql` is already registered, use a different server name.
 
@@ -92,7 +119,7 @@ Use `.mcp.json` at the workspace root for native Copilot sessions or `.cursor/mc
 }
 ```
 
-## 3. Paste this into a new conversation
+## 4. Paste this into a new conversation
 
 > Use KnowledgeQL's describe_schema, then query_memory to find the current database DECISION. Exclude proposals and superseded versions. Call get_evidence with the returned ID. Give me the decision, memory ID and original quote. If tools are unavailable, say so instead of guessing.
 
