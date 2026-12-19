@@ -130,6 +130,40 @@ Pending and rejected drafts retain plaintext in `memory_reviews` for audit. They
 
 Run the test command above with `KNOWLEDGEQL_E5_DIR=.venv/e5`, `KNOWLEDGEQL_LLM_PORT=8080` and `KNOWLEDGEQL_LLM=qwen` set in your environment to include the real local pipeline. The default suite uses a loopback test server, fixed vectors and injected database failures.
 
+## Upgrade a v0.1 database
+
+These commands are not in a release yet; install from a checkout to use them. Files created by v0.1.0 carry no format version, so this version treats them as format v0.1 and opens them read-only. Queries, evidence and MCP work as before. `import`, `approve` and `reject` refuse, and `import` stops before it calls the model. To keep importing, convert the file into a new one. Conversion only reads the original; it never changes or deletes it.
+
+```sh
+knowledgeql --db team.db check
+knowledgeql --db team.db upgrade-plan plan.json
+knowledgeql --db team.db upgrade --plan plan.json team-v2.db
+knowledgeql --db team-v2.db check
+```
+
+`check` reports the format, whether writes are allowed, row counts, review batches and integrity problems. `upgrade-plan` writes JSON that lists every memory with `action` set to `pending`. Set each one to one of these:
+
+| action | After conversion |
+| --- | --- |
+| keep | Copied and used as before |
+| pending | Copied and visible to queries, but not sent to the model, matched or replaced during imports until confirmed |
+| drop | Not copied, nor any raw log that only this memory links to |
+
+Conversion stops if a kept memory replaces a dropped one; keep both or drop both. A plan only applies to the file it was written from, so write a new plan after any change to that file. Review batches are not carried over; import any unapproved source again in the new file.
+
+Conversion writes a temporary file in the same folder, compares every table with the original and checks integrity and foreign keys before renaming it to the requested name. If any step fails the temporary file is deleted and the original still opens. An existing output file is never overwritten.
+
+Imports compare new sources against pending memories only after you confirm them:
+
+```sh
+knowledgeql --db team-v2.db confirm-legacy 2 3
+knowledgeql --db team-v2.db confirm-legacy --all
+```
+
+**The old file and its backups still hold plain text.** The original file and any backup or copy of it keep every raw log in plain text; conversion does not change or delete them. The new file keeps, in full, the raw logs linked to the memories it copies. `check`, `upgrade-plan` and `upgrade` say so on stderr or in the JSON `notice`. Once the new file works, decide how long to keep the original and its backups, and restrict access to them.
+
+v0.1.0 can query the converted file, so you can go back to it. Do not import or approve with v0.1.0 in the new file, because it ignores pending memories.
+
 ## MCP server
 
 Run `knowledgeql --db sample.db serve` over stdio, or let an MCP client start the process. For clients using the following configuration format, replace both paths with absolute paths. On Windows, use a Python executable such as `C:/projects/KnowledgeQL/.venv/Scripts/python.exe`.

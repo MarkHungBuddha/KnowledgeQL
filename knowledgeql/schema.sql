@@ -77,3 +77,21 @@ CREATE TRIGGER memory_update AFTER UPDATE OF content, id ON memories BEGIN
     INSERT INTO memories_fts(rowid, content) VALUES (new.id, new.content);
     DELETE FROM memories_vec WHERE rowid = old.id;
 END;
+
+-- Format 2. Memories copied from a v0.1 file stay here until someone confirms them,
+-- and are left out of what an import sends to the model.
+CREATE TABLE legacy_pending (
+    memory_id INTEGER PRIMARY KEY REFERENCES memories,
+    conversion_id INTEGER NOT NULL REFERENCES conversions
+) STRICT;
+
+CREATE TABLE conversions (
+    id INTEGER PRIMARY KEY,
+    source_name TEXT NOT NULL,
+    source_format INTEGER NOT NULL,
+    source_fingerprint TEXT NOT NULL,
+    kept INTEGER NOT NULL,
+    pending INTEGER NOT NULL,
+    dropped INTEGER NOT NULL,
+    converted_at INTEGER NOT NULL
+) STRICT;

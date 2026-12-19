@@ -130,6 +130,40 @@ knowledgeql --db team.db evidence 1
 
 若要測試完整的本機流程，請設定環境變數 `KNOWLEDGEQL_E5_DIR=.venv/e5`、`KNOWLEDGEQL_LLM_PORT=8080` 和 `KNOWLEDGEQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
 
+## 升級 v0.1 資料庫
+
+這一節的指令還沒有正式發行，要從原始碼安裝才能使用。v0.1.0 建立的資料庫沒有格式版本，新版會把它視為 v0.1 格式，只開放讀取。查詢、查證和 MCP 照常運作；`import`、`approve`、`reject` 會直接拒絕，`import` 在呼叫模型之前就會停止。要繼續匯入，請轉換成新檔。轉換只讀取原檔，不會修改或刪除原檔。
+
+```sh
+knowledgeql --db team.db check
+knowledgeql --db team.db upgrade-plan plan.json
+knowledgeql --db team.db upgrade --plan plan.json team-v2.db
+knowledgeql --db team-v2.db check
+```
+
+`check` 會列出格式、能否寫入、各表筆數、審核批次和完整性問題。`upgrade-plan` 產生的 JSON 列出每一筆記憶，`action` 預設是 `pending`，請逐筆改成下列其中一種。
+
+| action | 轉換後 |
+| --- | --- |
+| keep | 複製，用法和以前一樣 |
+| pending | 複製，查詢看得到，但匯入時不會送給模型，也不能被比對或取代，直到確認為止 |
+| drop | 不複製。只連結到這筆記憶的原始紀錄也不複製 |
+
+保留的記憶如果取代了被 drop 的記憶，轉換會停止，請兩筆都保留或都 drop。計畫只適用於產生它的檔案，原檔在之後有任何變動，都要重新產生計畫。審核批次不會帶到新檔，轉換前還沒核准的匯入請在新檔重新執行。
+
+轉換會先寫到同一資料夾的暫存檔，逐表比對內容、檢查完整性和外鍵，全部通過才改成指定的檔名。中途失敗時會刪除暫存檔，原檔照常可以開啟。指定的新檔已經存在時不會覆寫。
+
+確認過的 pending 記憶，匯入時才會再拿來比對：
+
+```sh
+knowledgeql --db team-v2.db confirm-legacy 2 3
+knowledgeql --db team-v2.db confirm-legacy --all
+```
+
+**舊檔和備份仍有明文。** 原檔和它的任何備份或複本都以明文保存全部原始紀錄，轉換不會改動或刪除它們。新檔也會完整保留「保留記憶」連結的原始紀錄。`check`、`upgrade-plan` 和 `upgrade` 都會在 stderr 或 JSON 的 `notice` 說明這兩點。確認新檔可用後，請自行決定原檔和備份要留多久，並限制存取權限。
+
+v0.1.0 也能查詢轉換後的新檔，需要退回舊版時可以直接讀取。請不要用 v0.1.0 對新檔匯入或核准，舊版不會遵守 pending 的限制。
+
 ## MCP 伺服器
 
 執行 `knowledgeql --db sample.db serve` 就能透過標準輸入與輸出（stdio）通訊，也可以讓 MCP 用戶端啟動伺服器。若用戶端採用以下設定格式，請將兩個路徑改成實際的絕對路徑。Windows 的 Python 路徑可寫成 `C:/projects/KnowledgeQL/.venv/Scripts/python.exe`。

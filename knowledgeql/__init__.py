@@ -5,6 +5,9 @@ from pathlib import Path
 
 import sqlite_vec
 
+# PRAGMA user_version of files this release creates. v0.1.0 files carry 0.
+FORMAT = 2
+
 
 def load_vec(db: sqlite3.Connection) -> None:
     if not hasattr(db, "enable_load_extension"):
@@ -27,7 +30,8 @@ def initialize(db: sqlite3.Connection, dimensions: int) -> None:
     load_vec(db)
     schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
     try:
-        db.executescript("BEGIN;\n" + schema.replace("__DIM__", str(dimensions)) + "\nCOMMIT;")
+        db.executescript("BEGIN;\n" + schema.replace("__DIM__", str(dimensions))
+                        + f"\nPRAGMA user_version = {FORMAT};\nCOMMIT;")
     except sqlite3.Error:
         db.rollback()
         raise

@@ -74,3 +74,20 @@ Acceptance questions, with what the page should show:
 5. Why did the database change? (Not recorded. #2's excerpt states only the decision, and gap #5 in the same theme says the reason was not written down and has no source. Searching 為什麼 returns nothing)
 
 **Pending:** the five-person trial in the [roadmap](roadmap.zh-TW.md) has not run. There are no user test results yet.
+
+## v0.2 B1: old and new database formats
+
+Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_upgrade.py](../tests/test_upgrade.py); the v0.1.0 schema and sample are frozen from the `v0.1.0` tag in [tests/fixtures/v0_1_0](../tests/fixtures/v0_1_0/).
+
+| Check | Method | Result |
+| --- | --- | --- |
+| Version | v0.1.0 files have `user_version` 0 and `check` reports v0.1, not writable; new and converted files have 2 | Pass |
+| Counts and links | Keeping every v0.1.0 sample memory gives equal counts per table, row-for-row equal memories, episodes, raw logs, links, theme edges and vectors, and unchanged replacement chains and evidence | Pass |
+| Per-memory choices | On the 41-memory demo, dropping one archived proposal removes only it and the raw log only it cites; dropping a replaced version while keeping its successor is refused | Pass |
+| Failure midway | A simulated disk error on the fourth table, and a failed post-copy check, leave no output or temporary file; the original's hash is unchanged and it still opens | Pass |
+| Old file read-only | v0.1 files refuse `import`, `reject` and `confirm-legacy`; `import` never calls the model; query results and the file hash are unchanged | Pass |
+| Model requests | Unconfirmed converted memories are absent from requests to the local model until confirmed | Pass |
+| Plain-text notice | `check`, `upgrade-plan` and `upgrade` state on stderr or in JSON that the old file and its backups still hold plain text; pending drafts are not copied | Pass |
+| Released package | A virtual environment with the v0.1.0 wheel creates a file with `demo`; after conversion v0.1.0 queries the new file with the same result. Needs `KNOWLEDGEQL_V010_PYTHON`; CI does not run it yet | Pass (local) |
+
+All 76 tests pass with 5 skipped: E5, local-model and released-package tests need extra setup. With `KNOWLEDGEQL_V010_PYTHON` set, the released-package test passes too.

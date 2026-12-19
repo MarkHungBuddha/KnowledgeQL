@@ -13,6 +13,7 @@ from unicodedata import normalize
 from . import initialize, load_vec
 from .embedding import Encoder, LocalE5, vector
 from .extraction import Claim, extract
+from .upgrade import require_writable
 
 REVIEWS = """
 CREATE TABLE IF NOT EXISTS memory_reviews (
@@ -61,6 +62,8 @@ def _connect(path: Path, *, write=False):
         load_vec(db)
         with db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+            if write:
+                require_writable(db)
             yield db
 
 
@@ -79,7 +82,8 @@ def _snapshot(db, group, now):
     rows = db.execute("""
         SELECT id, type, content, valid_from, valid_to FROM memories
         WHERE group_id=? AND status='ACTIVE' AND valid_from<=?
-          AND (valid_to IS NULL OR valid_to>?) ORDER BY id
+          AND (valid_to IS NULL OR valid_to>?)
+          AND id NOT IN (SELECT memory_id FROM legacy_pending) ORDER BY id
     """, (group, now, now))
     current = [dict(row) for row in rows]
     return current, _hash(_json([theme[0], current]))
@@ -140,6 +144,7 @@ def stage(path: Path, file: Path, group: int, model: str, port: int) -> dict:
         raise ValueError("Expected nonempty UTF-8 text up to 64 KiB")
     now = int(time.time())
     with _connect(path) as db:
+        require_writable(db)  # before anything reaches the model
         current, snapshot = _snapshot(db, group, now)
     claims = extract(source, current, model, port)
     payload = _json(dict(source=source, group_id=group, model=model, recorded_at=now,

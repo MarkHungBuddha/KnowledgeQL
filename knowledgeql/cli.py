@@ -11,7 +11,7 @@ import typer
 from .embedding import LocalE5
 from .service import KnowledgeQL
 from .transpiler import MAX_SQL_CHARS
-from . import write
+from . import upgrade, write
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False,
                   help="Query and review local memory, or serve read-only MCP tools.")
@@ -119,6 +119,41 @@ def approve(ctx: typer.Context, review_id: int, digest: str = typer.Option(...))
 def reject(ctx: typer.Context, review_id: int):
     """Close a pending review without publishing any memories."""
     emit(write.reject, ctx.obj.path, review_id)
+
+
+@app.command()
+def check(ctx: typer.Context):
+    """Report the file format, row counts, problems and whether writes are allowed."""
+    emit(upgrade.check, ctx.obj.path)
+
+
+def notices(result: dict) -> dict:
+    for line in result.get("notice", []):
+        typer.echo(f"Note: {line}", err=True)
+    return result
+
+
+@app.command("upgrade-plan")
+def upgrade_plan(ctx: typer.Context, plan: Path = typer.Argument(..., dir_okay=False)):
+    """Write a JSON plan for a v0.1 file. Set each memory to keep, pending or drop."""
+    emit(lambda: notices(upgrade.write_plan(ctx.obj.path, plan)))
+
+
+@app.command("upgrade")
+def upgrade_file(ctx: typer.Context, output: Path = typer.Argument(..., dir_okay=False),
+                 plan: Path = typer.Option(..., "--plan", dir_okay=False)):
+    """Copy a v0.1 file into a new file by the plan. The original file is not changed."""
+    emit(lambda: notices(upgrade.convert(ctx.obj.path, upgrade.read_plan(plan), output)))
+
+
+@app.command("confirm-legacy")
+def confirm_legacy(ctx: typer.Context, ids: list[int] | None = typer.Argument(None),
+                   everything: bool = typer.Option(False, "--all",
+                                                   help="Confirm every converted memory.")):
+    """Let imports compare new sources against converted memories again."""
+    if bool(ids) == everything:
+        raise typer.BadParameter("Give memory IDs or --all")
+    emit(upgrade.confirm_legacy, ctx.obj.path, None if everything else ids)
 
 
 class ToolSet(str, Enum):
