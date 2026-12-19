@@ -15,7 +15,7 @@ from secrets import token_hex
 import sqlite3
 import time
 
-from . import FORMAT, initialize, load_vec
+from . import FORMAT, RETENTION, initialize, load_vec
 
 LEGACY = 0
 CORE = ("raw_logs", "episodes", "themes", "theme_edges", "memories",
@@ -26,8 +26,13 @@ ORDER = {"theme_edges": "1, 2, 3", "memory_episode_links": "1, 2"}
 
 OLD_TEXT = ("The v0.1 file still holds every raw log in plain text, and so does any backup or "
             "copy of it. Converting does not change or delete them.")
-NEW_TEXT = ("The new file keeps, in full, the raw logs linked to the memories it copies. "
-            "Raw logs linked only to dropped memories are left out.")
+NEW_TEXT = {
+    "excerpts": ("The new file keeps no raw log text: only quotes found word for word in their "
+                 "raw log, plus a reference and SHA-256 for each raw log. Other labels are kept "
+                 "as references, not as quotes."),
+    "full": ("The new file keeps, in full, the raw logs linked to the memories it copies. "
+             "Raw logs linked only to dropped memories are left out."),
+}
 READ_ONLY = ("This database uses the v0.1 format and opens read-only. Write a plan with "
              "'knowledgeql --db OLD upgrade-plan PLAN.json', then convert it into a new file with "
              "'knowledgeql --db OLD upgrade --plan PLAN.json NEW.db'.")
@@ -47,7 +52,7 @@ def _format(db) -> tuple[str, int, list[str]]:
     missing = [name for name in CORE if name not in names]
     if missing:
         return "unknown", version, missing
-    if version == FORMAT and {"legacy_pending", "conversions"} <= names:
+    if version == FORMAT and {"legacy_pending", "conversions", "retention"} <= names:
         return "v0.2", version, []
     if version == LEGACY:
         return "v0.1", version, []
@@ -110,6 +115,10 @@ def check(path: Path) -> dict:
             return result
         result.update(dimensions=_dimensions(db), counts=_counts(db), reviews=_reviews(db),
                       problems=_problems(db))
+        result["counts"]["raw_logs_with_text"] = _scalar(
+            db, "SELECT count(*) FROM raw_logs WHERE content IS NOT NULL")
+        if label == "v0.2":
+            result["retention"] = _scalar(db, "SELECT policy FROM retention")
         if label == "v0.1":
             result.update(next=READ_ONLY, notice=[OLD_TEXT])
         elif label == "v0.2":
@@ -170,7 +179,9 @@ def plan(path: Path) -> dict:
         for item in memories:
             item["action"] = "pending"
         return {
-            "kind": PLAN_KIND, "plan_version": 1,
+            "kind": PLAN_KIND, "plan_version": 2,
+            "retention": "excerpts",
+            "retention_choices": {"excerpts": NEW_TEXT["excerpts"], "full": NEW_TEXT["full"]},
             "source": {"name": Path(path).name, "format": "v0.1",
                        "fingerprint": _fingerprint(db), "counts": _counts(db)},
             "actions": {"keep": "Copy it and use it as before.",
@@ -178,7 +189,7 @@ def plan(path: Path) -> dict:
                         "drop": "Do not copy it, or any raw log only it links to."},
             "not_carried": {"reviews": _reviews(db),
                             "why": "Reviews are not copied. Import pending sources again."},
-            "notice": [OLD_TEXT, NEW_TEXT],
+            "notice": [OLD_TEXT, NEW_TEXT["excerpts"]],
             "memories": memories,
         }
 
@@ -191,12 +202,14 @@ def write_plan(path: Path, output: Path) -> dict:
         json.dump(data, stream, ensure_ascii=False, indent=2)
         stream.write("\n")
     return {"plan": str(output), "memories": len(data["memories"]),
-            "default_action": "pending", "notice": data["notice"]}
+            "default_action": "pending", "retention": data["retention"], "notice": data["notice"]}
 
 
 def _choices(data, memories) -> dict[int, str]:
-    if not isinstance(data, dict) or data.get("kind") != PLAN_KIND or data.get("plan_version") != 1:
+    if not isinstance(data, dict) or data.get("kind") != PLAN_KIND or data.get("plan_version") != 2:
         raise ValueError("Expected a plan written by 'knowledgeql upgrade-plan'")
+    if data.get("retention") not in RETENTION:
+        raise ValueError("The plan must set retention to 'excerpts' or 'full'")
     entries = data.get("memories")
     if not isinstance(entries, list):
         raise ValueError("The plan has no memory list")
@@ -224,7 +237,18 @@ def _insert(db, table, rows):
         db.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
 
 
-def _copy(old, new, choices, source_name, fingerprint) -> dict:
+def _sources(raw_logs, episodes, source_name, retention):
+    """Rewrite v0.1 rows for the format 2 columns under the chosen retention policy."""
+    text = {row[0]: row[1] for row in raw_logs}
+    raw = [(key, content if retention == "full" else None, recorded,
+            f"{source_name} raw log {key}", hashlib.sha256(content.encode("utf-8")).hexdigest())
+           for key, content, recorded in raw_logs]
+    checked = [(key, log, quote, occurred, int(bool(quote.strip()) and quote in text[log]))
+               for key, log, quote, occurred in episodes]
+    return raw, checked
+
+
+def _copy(old, new, choices, source_name, fingerprint, retention) -> dict:
     keep = sorted(key for key, action in choices.items() if action != "drop")
     wanted = ",".join(map(str, keep)) or "NULL"  # integers from the database itself
     links = _rows(old, f"SELECT * FROM memory_episode_links WHERE memory_id IN ({wanted}) "
@@ -233,11 +257,13 @@ def _copy(old, new, choices, source_name, fingerprint) -> dict:
     episodes = _rows(old, f"SELECT * FROM episodes WHERE id IN ({episode_ids}) "
                           "ORDER BY id")
     raw_ids = ",".join(sorted({str(row[1]) for row in episodes})) or "NULL"
+    raw_logs, episodes = _sources(
+        _rows(old, f"SELECT * FROM raw_logs WHERE id IN ({raw_ids}) ORDER BY id"),
+        episodes, source_name, retention)
     tables = {
         "themes": _rows(old, "SELECT * FROM themes ORDER BY id"),
         "theme_edges": _rows(old, "SELECT * FROM theme_edges ORDER BY 1, 2, 3"),
-        "raw_logs": _rows(old, f"SELECT * FROM raw_logs WHERE id IN ({raw_ids}) "
-                               "ORDER BY id"),
+        "raw_logs": raw_logs,
         "episodes": episodes,
         "memories": _rows(old, f"SELECT * FROM memories WHERE id IN ({wanted}) "
                                "ORDER BY id"),
@@ -314,8 +340,8 @@ def convert(path: Path, data: dict, output: Path) -> dict:
         partial.touch(mode=0o600, exist_ok=False)
         try:
             with closing(sqlite3.connect(partial, isolation_level=None)) as new:
-                initialize(new, dimensions)
-                copied = _copy(old, new, choices, Path(path).name, fingerprint)
+                initialize(new, dimensions, data["retention"])
+                copied = _copy(old, new, choices, Path(path).name, fingerprint, data["retention"])
             after = _verify(partial, copied)
             if _fingerprint(old) != fingerprint:
                 raise ValueError("The database changed during conversion; nothing was written")
@@ -329,9 +355,9 @@ def convert(path: Path, data: dict, output: Path) -> dict:
     actions = list(choices.values())
     return {"output": str(output), "format": "v0.2",
             "memories": {action: actions.count(action) for action in ACTIONS},
-            "before": before, "after": after,
+            "retention": data["retention"], "before": before, "after": after,
             "not_carried": {"reviews": data.get("not_carried", {}).get("reviews", {})},
-            "notice": [OLD_TEXT, NEW_TEXT]}
+            "notice": [OLD_TEXT, NEW_TEXT[data["retention"]]]}
 
 
 def read_plan(file: Path) -> dict:

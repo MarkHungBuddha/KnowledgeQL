@@ -109,3 +109,18 @@ Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_
 All 85 tests pass with none skipped (local E5, Qwen and the released v0.1.0 package included).
 
 **Limits:** the rules are patterns and cannot catch everything, such as names or project titles with no fixed format; add those with `--masks`. The web page has no import yet; a future web import must use the same [redact.py](../knowledgeql/redact.py).
+
+## v0.2 B3: retention and verification
+
+Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_retention.py](../tests/test_retention.py). Their source has two sentences; only the first is quoted and the second exists only in the source.
+
+| Check | Method | Result |
+| --- | --- | --- |
+| Excerpts by default | After approval in a new database the raw log text is NULL, with only the file name and the original file's SHA-256. `evidence`, `get_excerpt`, `get_memory` and SQL over `raw_logs` and `episodes` never contain the second sentence, and neither do the database file bytes | Pass |
+| Full retention | A `--retention full` database keeps the masked source and reports `kept` as `full` | Pass |
+| Rejection | While pending the source is readable; after rejection `review` shows only the outcome, time and count, and neither the source, the quote nor the claim text can be read back or found in the file; approval clears them too | Pass |
+| Reference only | After converting the v0.1 sample, "Revision" is reported as `reference`, not as a quote, and the source text is not in the new file; the original is unchanged | Pass |
+| Verbatim excerpts | After converting the 41-memory demo, #2's quote stays quotable as `excerpt`; label-only #41 is `no_excerpt`; sentences found only in raw logs are not in the new file | Pass |
+| Old format | Evidence from v0.1 files still returns the full text, reported as `full` | Pass |
+
+All 92 tests pass. The difference between clearing rows, leftovers inside the file and copies outside it is in the [README](../README.md#retention-and-clearing).

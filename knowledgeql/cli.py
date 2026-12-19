@@ -80,7 +80,7 @@ def explain(ctx: typer.Context, sql: str):
 
 @app.command()
 def evidence(ctx: typer.Context, memory_id: int):
-    """Return linked episodes and raw logs."""
+    """Return linked episodes, and raw logs where the full text was kept."""
     emit(ctx.obj.get_evidence, memory_id)
 
 
@@ -90,10 +90,19 @@ def demo(ctx: typer.Context):
     emit(write.create_database, ctx.obj.path, "General", True)
 
 
+class Retention(str, Enum):
+    excerpts = "excerpts"
+    full = "full"
+
+
 @app.command()
-def init(ctx: typer.Context, theme: str = "General"):
+def init(ctx: typer.Context, theme: str = "General",
+         retention: Retention = typer.Option(
+             Retention.excerpts, "--retention",
+             help="excerpts: keep checked quotes and a source reference only. "
+                  "full: also keep each masked source in full.")):
     """Create a new database with one theme and a 384-dimensional vector index."""
-    emit(write.create_database, ctx.obj.path, theme)
+    emit(write.create_database, ctx.obj.path, theme, False, retention.value)
 
 
 RULE_FILE = dict(exists=True, dir_okay=False, readable=True)

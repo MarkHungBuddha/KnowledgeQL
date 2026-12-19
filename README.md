@@ -133,7 +133,24 @@ knowledgeql --db team.db evidence 1
 
 Vectors are prepared before the write lock. Inside BEGIN IMMEDIATE the writer rechecks the pending digest and group snapshot. A stale batch must be rejected and reimported. A version must have been active for at least one timestamp tick before replacement. One transaction commits the raw source, quoted episodes, links, versions, FTS5, vectors and review state. Failures roll back the batch. Evidence-only approvals need no encoder. Use the returned memory ID for evidence.
 
-Pending and rejected drafts retain plaintext in `memory_reviews` for audit. They are excluded from the query allowlist. The digest binds approval to the reviewed payload. It does not authenticate the reviewer. Restrict database file access.
+`memory_reviews` is excluded from the query allowlist. Restrict database file access.
+
+### Retention and clearing
+
+New databases default to the `excerpts` policy: after approval they keep only the checked, masked quotes, the original file name and the SHA-256 of the original file, not the source itself. To also keep the masked source in full, create the database with `knowledgeql --db team.db init --retention full`. The policy is set at creation; `check` reports it and how many raw logs still hold text.
+
+`evidence`, Python `get_evidence` and the MCP tool of the same name add `kept` to every source: `full` means the text is there, `excerpt` means only a quote checked word for word, and `reference` means only a reference, such as the old label "Revision". For the last two `raw_log` is null, and asking for the source never sends the full text. To compare with the original, find your own copy with `reference` and `sha256`.
+
+A pending draft has to keep the masked source so a reviewer can read it. Once approved or rejected, `memory_reviews` keeps only the outcome, time, model, masking counts and the number of claims; the source and the claim text are cleared and `review` cannot show them again. The digest binds approval to the reviewed payload. It does not authenticate the reviewer.
+
+Clearing works at three levels:
+
+| Scope | What happens and its limits |
+| --- | --- |
+| Rows | Once cleared, neither queries nor `review` can read them |
+| Leftovers in the database file | Writes turn on SQLite `secure_delete`, so freed pages are overwritten with zeros and the old text is not left in the file |
+| Copies outside the file | The rollback journal of a transaction may stay on disk after it is deleted; file-system snapshots, cloud sync and backups keep the version they saw. Only deleting or rotating those copies removes them |
+
 
 Run the test command above with `KNOWLEDGEQL_E5_DIR=.venv/e5`, `KNOWLEDGEQL_LLM_PORT=8080` and `KNOWLEDGEQL_LLM=qwen` set in your environment to include the real local pipeline. The default suite uses a loopback test server, fixed vectors and injected database failures.
 
@@ -167,7 +184,7 @@ knowledgeql --db team-v2.db confirm-legacy 2 3
 knowledgeql --db team-v2.db confirm-legacy --all
 ```
 
-**The old file and its backups still hold plain text.** The original file and any backup or copy of it keep every raw log in plain text; conversion does not change or delete them. The new file keeps, in full, the raw logs linked to the memories it copies. `check`, `upgrade-plan` and `upgrade` say so on stderr or in the JSON `notice`. Once the new file works, decide how long to keep the original and its backups, and restrict access to them.
+**The old file and its backups still hold plain text.** The original file and any backup or copy of it keep every raw log in plain text; conversion does not change or delete them. What the new file keeps follows `retention` in the plan: the default `excerpts` keeps only quotes found word for word in their raw log plus a reference and SHA-256 for each raw log; `full` keeps the linked raw logs in full. Old labels such as "Revision" become references, not quotes. `check`, `upgrade-plan` and `upgrade` say so on stderr or in the JSON `notice`. Once the new file works, decide how long to keep the original and its backups, and restrict access to them.
 
 v0.1.0 can query the converted file, so you can go back to it. Do not import or approve with v0.1.0 in the new file, because it ignores pending memories.
 
@@ -269,8 +286,8 @@ If distributing a single executable becomes a priority, evaluate Go with the [CG
 
 | Layer | Tables and purpose |
 | --- | --- |
-| L1 | Append-only `raw_logs` preserves original conversations and documents |
-| L2 | `episodes` groups material by event for on-demand verification |
+| L1 | Append-only `raw_logs` records a source reference and SHA-256, and the text only under the `full` policy |
+| L2 | `episodes` holds quotes; `verbatim` marks those checked word for word on storage. Read for verification only |
 | L3 | Each row in `memories` holds one claim. `memories_vec.rowid` matches `memories.id`. `memory_episode_links` points to source episodes |
 | L4 | `themes` defines topics. `memories.group_id` references `themes.id`. `theme_edges` records directed relationships |
 

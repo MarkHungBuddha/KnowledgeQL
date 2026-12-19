@@ -8,7 +8,7 @@ the linked episode quotes only; full raw logs stay inside this process.
 from pathlib import Path
 import time
 
-from .reader import _execute
+from .reader import _execute, kept, source_fields
 from .transpiler import Plan
 
 TYPES = ("DECISION", "PROPOSAL", "RULE", "FACT", "GAP", "HYPOTHESIS")
@@ -212,16 +212,18 @@ def get_history(path: Path, memory_id: int) -> dict:
 def get_excerpt(path: Path, memory_id: int) -> dict:
     """Return the linked quotes for one memory, never the surrounding raw log.
 
-    A quote counts as an excerpt only when it appears verbatim in its raw log. Older
+    A quote counts as an excerpt only when it appears verbatim in its raw log, or, when only
+    a reference to the source was kept, when it was checked word for word on storage. Older
     imports may hold a label such as "Revision" instead; those are reported as
     not verbatim so a reader does not mistake them for the original words.
     """
     _id(memory_id)
     if not _rows(path, "SELECT 1 AS ok FROM memories WHERE id = :id", {"id": memory_id}):
         return {"memory_id": memory_id, "found": False, "status": "not_found", "excerpts": []}
-    rows = _rows(path, """
+    rows = _rows(path, f"""
         SELECT l.episode_id, e.id IS NOT NULL AS has_episode, e.content AS quote, e.occurred_at,
-               e.raw_log_id, r.id IS NOT NULL AS has_log, r.recorded_at, r.content AS log
+               e.raw_log_id, r.id IS NOT NULL AS has_log, r.recorded_at, r.content AS log,
+               {source_fields(path)}
         FROM memory_episode_links l
         LEFT JOIN episodes e ON e.id = l.episode_id
         LEFT JOIN raw_logs r ON r.id = e.raw_log_id
@@ -232,6 +234,8 @@ def get_excerpt(path: Path, memory_id: int) -> dict:
         quote = row["quote"] or ""
         if not row["has_episode"] or not row["has_log"]:
             kind = "unavailable"
+        elif row["log"] is None:
+            kind = "verbatim" if row["verbatim"] == 1 and quote.strip() else "not_verbatim"
         elif quote.strip() and quote in row["log"]:
             kind = "verbatim"
         else:
@@ -242,6 +246,9 @@ def get_excerpt(path: Path, memory_id: int) -> dict:
             "occurred_at": row["occurred_at"],
             "recorded_at": row["recorded_at"],
             "kind": kind,
+            "kept": kept(row["raw_log_id"] if row["has_log"] else None, row["log"],
+                         1 if kind == "verbatim" else 0),
+            "reference": row["reference"],
             # Only a verbatim quote is offered as cited text. Other labels stay separate.
             "text": quote if kind == "verbatim" else None,
             "label": quote if kind == "not_verbatim" and quote.strip() else None,

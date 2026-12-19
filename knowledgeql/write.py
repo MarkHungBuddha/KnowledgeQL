@@ -10,7 +10,7 @@ import sqlite3
 import time
 from unicodedata import normalize
 
-from . import initialize, load_vec
+from . import RETENTION, initialize, load_vec
 from .embedding import Encoder, LocalE5, vector
 from .extraction import Claim, extract
 from .redact import LABELS, Rules, Table
@@ -28,28 +28,32 @@ CREATE TABLE IF NOT EXISTS memory_reviews (
 """
 
 
-def create_database(path: Path, theme: str, demo: bool = False) -> dict:
+def create_database(path: Path, theme: str, demo: bool = False,
+                    retention: str = "excerpts") -> dict:
     if not theme.strip():
         raise ValueError("Expected a theme")
+    if retention not in RETENTION:
+        raise ValueError("Retention must be 'excerpts' or 'full'")
     with closing(sqlite3.connect(":memory:")) as probe:
         load_vec(probe)
         probe.execute("CREATE VIRTUAL TABLE probe USING fts5(content, tokenize='trigram')")
     path.touch(mode=0o600, exist_ok=False)
     with closing(sqlite3.connect(path)) as db, db:
-        initialize(db, 2 if demo else LocalE5.dimensions)
+        # The sample ships whole synthetic raw logs, so its policy says so.
+        initialize(db, 2 if demo else LocalE5.dimensions, "full" if demo else retention)
         if demo:
             db.executescript(Path(__file__).with_name("sample.sql").read_text("utf8"))
-            return {"group_id": 7, "dimensions": 2}
+            return {"group_id": 7, "dimensions": 2, "retention": "full"}
         db.execute("INSERT INTO themes VALUES (1, ?)", (theme.strip(),))
         db.execute(REVIEWS)
-    return {"group_id": 1, "dimensions": LocalE5.dimensions}
+    return {"group_id": 1, "dimensions": LocalE5.dimensions, "retention": retention}
 
 
 def create_preview_database(path: Path) -> dict:
     """Create the synthetic Traditional Chinese knowledge base used by browse --demo."""
     path.touch(mode=0o600, exist_ok=False)
     with closing(sqlite3.connect(path)) as db, db:
-        initialize(db, 2)
+        initialize(db, 2, "full")
         db.executescript(Path(__file__).with_name("demo.sql").read_text("utf8"))
     return {"path": str(path)}
 
@@ -60,6 +64,8 @@ def _connect(path: Path, *, write=False):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=" + mode, uri=True)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
+        # Zero freed pages so cleared drafts do not linger inside the file.
+        db.execute("PRAGMA secure_delete=ON")
         load_vec(db)
         with db:
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -135,7 +141,8 @@ def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]
     return result
 
 
-def _read(file: Path) -> str:
+def _read(file: Path) -> tuple[str, str]:
+    """Return the text and the SHA-256 of the file's bytes."""
     with file.open("rb") as stream:
         data = stream.read(65537)
     if len(data) > 65536:
@@ -146,14 +153,14 @@ def _read(file: Path) -> str:
         raise ValueError("Expected nonempty UTF-8 text up to 64 KiB") from None
     if not source.strip() or "\x00" in source:
         raise ValueError("Expected nonempty UTF-8 text up to 64 KiB")
-    return source
+    return source, hashlib.sha256(data).hexdigest()
 
 
 def _prepare(path, file, group, model, port, rules):
     """Mask the source and candidates in memory. Nothing is sent or stored here."""
     if not model.strip() or not 1 <= port <= 65535:
         raise ValueError("Expected a local model name and TCP port")
-    source = _read(file)
+    source, sha256 = _read(file)
     with _connect(path) as db:
         require_writable(db)  # before anything reaches the model
         current, snapshot = _snapshot(db, group, int(time.time()))
@@ -164,6 +171,7 @@ def _prepare(path, file, group, model, port, rules):
     preview = dict(
         group_id=group, snapshot=snapshot, source=masked, masked=table.summary(),
         findings=table.findings, candidates=candidates,
+        source_file=dict(name=file.name, sha256=sha256),
         destination=dict(url=f"http://127.0.0.1:{port}/v1/chat/completions", model=model),
     )
     return preview, _hash(_json(preview)), table
@@ -194,6 +202,7 @@ def stage(path: Path, file: Path, group: int, model: str, port: int, confirm: st
     now = int(time.time())
     payload = _json(dict(source=masked, group_id=group, model=model, recorded_at=now,
                          nonce=token_hex(16), masked=shown["masked"],
+                         source_file=shown["source_file"],
                          snapshot=shown["snapshot"], changes=changes(masked, candidates, claims)))
     digest = _hash(payload)
     with _connect(path, write=True) as db:
@@ -207,9 +216,18 @@ def stage(path: Path, file: Path, group: int, model: str, port: int, confirm: st
 
 def _review(db, review_id):
     row = db.execute("SELECT * FROM memory_reviews WHERE id=?", (review_id,)).fetchone()
-    if not row or _hash(row["payload"]) != row["digest"]:
+    # A decided review keeps only a summary, so its digest no longer matches the payload.
+    if not row or (row["state"] == "PENDING" and _hash(row["payload"]) != row["digest"]):
         raise ValueError("Missing or invalid review")
     return dict(row)
+
+
+def _cleared(draft: dict) -> str:
+    """The part of a decided draft that stays: no source text and no claim text."""
+    return _json(dict(cleared=True, group_id=draft.get("group_id"), model=draft.get("model"),
+                      recorded_at=draft.get("recorded_at"), masked=draft.get("masked", {}),
+                      source_file=draft.get("source_file"),
+                      changes=len(draft.get("changes", []))))
 
 
 def review(path: Path, review_id: int | None = None) -> dict:
@@ -225,13 +243,15 @@ def review(path: Path, review_id: int | None = None) -> dict:
 
 def reject(path: Path, review_id: int) -> dict:
     with _connect(path, write=True) as db:
-        cursor = db.execute("""
-            UPDATE memory_reviews SET state='REJECTED', decided_at=unixepoch()
-            WHERE id=? AND state='PENDING'
-        """, (review_id,))
-        if not cursor.rowcount:
+        row = db.execute("SELECT payload FROM memory_reviews WHERE id=? AND state='PENDING'",
+                         (review_id,)).fetchone()
+        if not row:
             raise ValueError("Expected a pending review")
-        return {"review_id": review_id, "state": "REJECTED"}
+        db.execute("""
+            UPDATE memory_reviews SET state='REJECTED', decided_at=unixepoch(), payload=?
+            WHERE id=? AND state='PENDING'
+        """, (_cleared(json.loads(row["payload"])), review_id))
+        return {"review_id": review_id, "state": "REJECTED", "cleared": True}
 
 
 def _pending(db, review_id, digest):
@@ -260,12 +280,18 @@ def approve(path: Path, review_id: int, digest: str, encoder: Encoder | None) ->
         group = draft["group_id"]
         if _snapshot(db, group, now)[1] != draft["snapshot"]:
             raise ValueError("Stale review; reject it and import again")
-        raw = db.execute("INSERT INTO raw_logs(content, recorded_at) VALUES (?, ?)",
-                         (draft["source"], draft["recorded_at"])).lastrowid
+        policy = db.execute("SELECT policy FROM retention").fetchone()[0]
+        source_file = draft.get("source_file") or {}
+        raw = db.execute(
+            "INSERT INTO raw_logs(content, recorded_at, reference, sha256) VALUES (?, ?, ?, ?)",
+            (draft["source"] if policy == "full" else None, draft["recorded_at"],
+             source_file.get("name"), source_file.get("sha256") or _hash(draft["source"]))
+        ).lastrowid
         ids = []
         for item, blob in zip(draft["changes"], vectors, strict=True):
             episode = db.execute(
-                "INSERT INTO episodes(raw_log_id, content, occurred_at) VALUES (?, ?, ?)",
+                # changes() already checked each quote against the source.
+                "INSERT INTO episodes(raw_log_id, content, occurred_at, verbatim) VALUES (?, ?, ?, 1)",
                 (raw, item["quote"], draft["recorded_at"])).lastrowid
             key = item["target_id"]
             if item["action"] == "SUPERSEDE":
@@ -285,6 +311,8 @@ def approve(path: Path, review_id: int, digest: str, encoder: Encoder | None) ->
             db.execute("INSERT INTO memory_episode_links VALUES (?,?)", (key, episode))
             ids.append(key)
         db.execute("""
-            UPDATE memory_reviews SET state='APPROVED', decided_at=?, raw_log_id=? WHERE id=?
-        """, (now, raw, review_id))
-        return {"review_id": review_id, "state": "APPROVED", "raw_log_id": raw, "memory_ids": ids}
+            UPDATE memory_reviews SET state='APPROVED', decided_at=?, raw_log_id=?, payload=?
+            WHERE id=?
+        """, (now, raw, _cleared(draft), review_id))
+        return {"review_id": review_id, "state": "APPROVED", "raw_log_id": raw,
+                "memory_ids": ids, "retention": policy}

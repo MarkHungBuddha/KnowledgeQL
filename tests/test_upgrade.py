@@ -88,6 +88,8 @@ class UpgradeTests(unittest.TestCase):
         before = digest(self.old)
         plan = upgrade.plan(self.old)
         self.assertEqual([m["action"] for m in plan["memories"]], ["pending"] * 4)
+        self.assertEqual(plan["retention"], "excerpts")
+        plan["retention"] = "full"
         result = upgrade.convert(self.old, plan, self.new)
         self.assertEqual(result["memories"], {"keep": 0, "pending": 4, "drop": 0})
         self.assertEqual(result["before"], result["after"])
@@ -97,15 +99,20 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(check["legacy_pending"], 4)
         for sql in ("SELECT * FROM memories ORDER BY id",
                     "SELECT * FROM memory_episode_links ORDER BY 1, 2",
-                    "SELECT * FROM episodes ORDER BY id",
-                    "SELECT * FROM raw_logs ORDER BY id",
+                    "SELECT id, raw_log_id, content, occurred_at FROM episodes ORDER BY id",
+                    "SELECT id, content, recorded_at FROM raw_logs ORDER BY id",
                     "SELECT * FROM theme_edges ORDER BY 1, 2, 3",
                     "SELECT rowid, embedding FROM memories_vec ORDER BY rowid"):
             self.assertEqual(rows(self.new, sql), rows(self.old, sql), sql)
         old, new = KnowledgeQL(self.old), KnowledgeQL(self.new)
         sql = "SELECT id, content FROM memories WHERE content LIKE '%SQL%' ORDER BY id"
         self.assertEqual(new.query_memory(sql), old.query_memory(sql))
-        self.assertEqual(new.get_evidence(2), old.get_evidence(2))
+        fields = ("episode_id", "occurred_at", "episode", "raw_log_id", "recorded_at", "raw_log")
+        self.assertEqual(*[[{k: s[k] for k in fields} for s in kb.get_evidence(2)["sources"]]
+                           for kb in (new, old)])
+        self.assertEqual(new.get_evidence(2)["sources"][0]["kept"], "full")
+        self.assertEqual(rows(self.new, "SELECT reference FROM raw_logs ORDER BY id"),
+                         [("old.db raw log 1",), ("old.db raw log 2",)])
         self.assertEqual([v["id"] for v in catalog.get_history(self.new, 2)["versions"]], [1, 2])
         self.assertEqual(digest(self.old), before)
         self.assertFalse([p for p in self.dir.iterdir() if p.name.endswith((".partial", "-journal"))])

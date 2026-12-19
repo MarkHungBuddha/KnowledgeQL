@@ -138,7 +138,7 @@ class DemoCatalogTests(unittest.TestCase):
 
     def test_unavailable_source(self):
         with closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("INSERT INTO episodes VALUES (90, 999, '找不到的紀錄', 0)")
+            db.execute("INSERT INTO episodes(id, raw_log_id, content, occurred_at) VALUES (90, 999, '找不到的紀錄', 0)")
             db.execute("INSERT INTO memory_episode_links VALUES (5, 90)")
             db.execute("INSERT INTO memory_episode_links VALUES (11, 91)")
         excerpt = self.kb.get_excerpt(5)

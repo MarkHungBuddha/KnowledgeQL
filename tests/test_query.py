@@ -136,7 +136,7 @@ class QueryTests(unittest.TestCase):
 
     def test_result_byte_budget(self):
         with self.db:
-            self.db.execute("INSERT INTO raw_logs VALUES(9,?,0)", ("資" * 200000,))
+            self.db.execute("INSERT INTO raw_logs(id, content, recorded_at) VALUES(9,?,0)", ("資" * 200000,))
         with self.assertRaisesRegex(ValueError, "4 MiB"):
             self.read("SELECT r.content FROM raw_logs r CROSS JOIN memories m "
                       "CROSS JOIN themes t WHERE r.id=9")

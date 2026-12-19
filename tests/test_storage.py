@@ -37,7 +37,7 @@ class StorageTests(unittest.TestCase):
         """).fetchone()
         self.assertIn("Switch to SQLite", row[0])
         for sql in ("DELETE FROM raw_logs", "UPDATE raw_logs SET content='x'",
-                    "REPLACE INTO raw_logs VALUES(1,'x',0)"):
+                    "REPLACE INTO raw_logs(id, content, recorded_at) VALUES(1,'x',0)"):
             with self.assertRaises(sqlite3.IntegrityError):
                 self.db.execute(sql)
 

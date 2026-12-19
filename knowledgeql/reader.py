@@ -41,6 +41,25 @@ def read_connection(path: str | Path, timeout: float = 2.0):
         yield db
 
 
+def source_fields(path: str | Path) -> str:
+    """Select list for raw_logs and episodes fields that only format 2 files have."""
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
+        names = {row[1] for row in db.execute("PRAGMA table_info(raw_logs)")}
+    if "sha256" in names:
+        return "r.reference AS reference, r.sha256 AS sha256, e.verbatim AS verbatim"
+    return "NULL AS reference, NULL AS sha256, NULL AS verbatim"
+
+
+def kept(raw_log_id, raw_log, verbatim) -> str:
+    """What was kept of a source: the full text, only a checked excerpt, or only a reference."""
+    if raw_log_id is None:
+        return "missing"
+    if raw_log is not None:
+        return "full"
+    return "excerpt" if verbatim == 1 else "reference"
+
+
 def _execute(path: str | Path, plan: Plan, *, max_rows: int = 1000, timeout: float = 2.0):
     if not 1 <= max_rows <= 10000 or not 0 < timeout <= 60:
         raise ValueError("Invalid query budget")

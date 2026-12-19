@@ -12,7 +12,7 @@ INSERT INTO theme_edges VALUES
     (1,2,'HARD_CONSTRAINT'),(2,1,'HARD_CONSTRAINT'),(2,3,'HARD_CONSTRAINT'),
     (4,3,'HARD_CONSTRAINT'),(6,7,'RELATED'),(7,6,'RELATED'),(8,2,'RELATED');
 
-INSERT INTO raw_logs VALUES
+INSERT INTO raw_logs(id, content, recorded_at) VALUES
     (1,'2026-01-12 儲存架構討論
 出席：怡君、柏翰、佩珊
 結論：本機資料庫先採用 PostgreSQL。
@@ -92,7 +92,7 @@ SQLite 資料庫檔目前約 180 MB。',unixepoch('2026-12-01')),
     (29,'v0.1 匯入：發布前要跑完整測試，並更新 CHANGELOG。',unixepoch('2026-02-24'));
 
 -- Every episode except #33 quotes its raw log verbatim.
-INSERT INTO episodes VALUES
+INSERT INTO episodes(id, raw_log_id, content, occurred_at) VALUES
     (1,1,'本機資料庫先採用 PostgreSQL。',unixepoch('2026-01-12')),
     (2,2,'本機資料庫改用 SQLite，取代 PostgreSQL。',unixepoch('2026-06-01')),
     (3,2,'DuckDB 可作為分析用資料庫，下次再議。',unixepoch('2026-06-01')),

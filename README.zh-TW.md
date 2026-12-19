@@ -133,7 +133,24 @@ knowledgeql --db team.db evidence 1
 
 程式會在取得寫入鎖前先算好向量，再於 BEGIN IMMEDIATE 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、向量和審核狀態會在同一筆交易中寫入。任一步驟失敗，整筆交易都會復原。若整批只新增證據，可省略模型。查證時請使用核准後回傳的記憶編號。
 
-待審和已退回的草稿會以明文保存在 `memory_reviews` 供稽核，查詢介面不開放讀取。摘要用來核對審核內容，無法驗證審核者身分。請限制資料庫檔案的存取權限。
+`memory_reviews` 不在查詢介面的允許清單內。請限制資料庫檔案的存取權限。
+
+### 保存政策與清除
+
+新資料庫預設的保存政策是 `excerpts`：核准後只保存核對過的遮蔽摘錄、原始檔名，以及原始檔案的 SHA-256，原文本身不存。要連同遮蔽後的全文一起保存，建立時加上 `knowledgeql --db team.db init --retention full`。政策在建立時決定，`check` 會列出目前的政策和仍有全文的原始紀錄筆數。
+
+`evidence`、Python 的 `get_evidence` 和 MCP 的同名工具，每筆來源都會附上 `kept`：`full` 表示有全文，`excerpt` 表示只有逐字核對過的摘錄，`reference` 表示只剩來源參照（例如舊版的標籤「Revision」）。後兩種的 `raw_log` 是 null，查來源時也不會補送全文。要對照原文，請用 `reference` 和 `sha256` 找出自己保存的原始檔。
+
+待審的草稿必須保留遮蔽後的原文，審核時才看得到。核准或退回之後，`memory_reviews` 只留下結果、時間、模型、遮蔽統計和主張筆數，原文和主張內容都會清掉，`review` 也讀不回來。摘要用來核對審核內容，無法驗證審核者身分。
+
+清掉資料有三種不同的程度：
+
+| 範圍 | 做法與限制 |
+| --- | --- |
+| 資料列 | 清掉後查詢和 `review` 都讀不到 |
+| 資料庫檔案內的殘留 | 寫入時開啟 SQLite 的 `secure_delete`，釋放的頁面會被覆寫成零，所以檔案裡找不到舊內容 |
+| 檔案以外的副本 | 交易進行中的 rollback journal 刪除後仍可能留在磁碟上；檔案系統快照、雲端同步和備份也會保留當時的版本。這些只能靠刪除或輪替備份處理 |
+
 
 若要測試完整的本機流程，請設定環境變數 `KNOWLEDGEQL_E5_DIR=.venv/e5`、`KNOWLEDGEQL_LLM_PORT=8080` 和 `KNOWLEDGEQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
 
@@ -167,7 +184,7 @@ knowledgeql --db team-v2.db confirm-legacy 2 3
 knowledgeql --db team-v2.db confirm-legacy --all
 ```
 
-**舊檔和備份仍有明文。** 原檔和它的任何備份或複本都以明文保存全部原始紀錄，轉換不會改動或刪除它們。新檔也會完整保留「保留記憶」連結的原始紀錄。`check`、`upgrade-plan` 和 `upgrade` 都會在 stderr 或 JSON 的 `notice` 說明這兩點。確認新檔可用後，請自行決定原檔和備份要留多久，並限制存取權限。
+**舊檔和備份仍有明文。** 原檔和它的任何備份或複本都以明文保存全部原始紀錄，轉換不會改動或刪除它們。新檔依計畫裡的 `retention` 決定：預設 `excerpts` 只留逐字出現在原文的片段，以及每份原始紀錄的參照和 SHA-256；改成 `full` 才會完整保留連結到的原始紀錄。舊版的標籤（例如「Revision」）不會變成摘錄，只當作來源參照。`check`、`upgrade-plan` 和 `upgrade` 都會在 stderr 或 JSON 的 `notice` 說明這兩點。確認新檔可用後，請自行決定原檔和備份要留多久，並限制存取權限。
 
 v0.1.0 也能查詢轉換後的新檔，需要退回舊版時可以直接讀取。請不要用 v0.1.0 對新檔匯入或核准，舊版不會遵守 pending 的限制。
 
@@ -269,8 +286,8 @@ SELECT id, content, status, supersedes_id FROM memories ORDER BY id;
 
 | 層級 | 資料表與用途 |
 | --- | --- |
-| L1 | `raw_logs` 只追加原文，保留對話與文件 |
-| L2 | `episodes` 按事件切分，只有查證時才讀取 |
+| L1 | `raw_logs` 只追加，記錄來源參照和 SHA-256；保存政策為 `full` 時才存全文 |
+| L2 | `episodes` 保存引文片段，`verbatim` 表示儲存時已逐字核對，只有查證時才讀取 |
 | L3 | `memories` 每筆記一項主張，`memories_vec.rowid` 對應 `memories.id`，`memory_episode_links` 連回來源片段 |
 | L4 | `themes` 定義主題，`memories.group_id` 指向 `themes.id`，`theme_edges` 記錄有方向的主題關係 |
 

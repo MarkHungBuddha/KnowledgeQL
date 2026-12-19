@@ -1,7 +1,12 @@
+-- content is NULL when only a reference was kept (the default retention policy).
+-- sha256 identifies the original file, so a copy kept elsewhere can be matched.
 CREATE TABLE raw_logs (
     id INTEGER PRIMARY KEY,
-    content TEXT NOT NULL,
-    recorded_at INTEGER NOT NULL
+    content TEXT,
+    recorded_at INTEGER NOT NULL,
+    reference TEXT,
+    sha256 TEXT CHECK (sha256 IS NULL OR length(sha256) = 64),
+    CHECK (content IS NOT NULL OR sha256 IS NOT NULL)
 ) STRICT;
 
 CREATE TRIGGER raw_no_update BEFORE UPDATE ON raw_logs
@@ -12,11 +17,13 @@ CREATE TRIGGER raw_no_replace BEFORE INSERT ON raw_logs
 WHEN EXISTS (SELECT 1 FROM raw_logs WHERE id = NEW.id)
 BEGIN SELECT RAISE(ABORT, 'immutable log'); END;
 
+-- verbatim = 1 when content was checked word for word against its source on storage.
 CREATE TABLE episodes (
     id INTEGER PRIMARY KEY,
     raw_log_id INTEGER NOT NULL REFERENCES raw_logs,
     content TEXT NOT NULL,
-    occurred_at INTEGER NOT NULL
+    occurred_at INTEGER NOT NULL,
+    verbatim INTEGER NOT NULL DEFAULT 0 CHECK (verbatim IN (0, 1))
 ) STRICT;
 
 CREATE TABLE themes (
@@ -94,4 +101,11 @@ CREATE TABLE conversions (
     pending INTEGER NOT NULL,
     dropped INTEGER NOT NULL,
     converted_at INTEGER NOT NULL
+) STRICT;
+
+-- What an import keeps: 'excerpts' stores checked quotes and a source reference only,
+-- 'full' also stores the whole masked source.
+CREATE TABLE retention (
+    only INTEGER PRIMARY KEY CHECK (only = 1),
+    policy TEXT NOT NULL CHECK (policy IN ('excerpts', 'full'))
 ) STRICT;

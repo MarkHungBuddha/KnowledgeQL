@@ -20,10 +20,19 @@ def load_vec(db: sqlite3.Connection) -> None:
         db.enable_load_extension(False)
 
 
-def initialize(db: sqlite3.Connection, dimensions: int) -> None:
-    """Initialize a fresh database using the local encoder's output dimension."""
+RETENTION = ("excerpts", "full")
+
+
+def initialize(db: sqlite3.Connection, dimensions: int, retention: str = "excerpts") -> None:
+    """Initialize a fresh database using the local encoder's output dimension.
+
+    retention 'excerpts' (default) keeps checked quotes and source references only;
+    'full' also keeps each imported source in full.
+    """
     if type(dimensions) is not int or dimensions <= 0:
         raise ValueError("Expected a positive integer dimension")
+    if retention not in RETENTION:
+        raise ValueError("Retention must be 'excerpts' or 'full'")
     if db.in_transaction:
         raise ValueError("Initialize outside a transaction")
     db.execute("PRAGMA foreign_keys = ON")
@@ -31,6 +40,7 @@ def initialize(db: sqlite3.Connection, dimensions: int) -> None:
     schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
     try:
         db.executescript("BEGIN;\n" + schema.replace("__DIM__", str(dimensions))
+                        + f"\nINSERT INTO retention VALUES (1, '{retention}');"
                         + f"\nPRAGMA user_version = {FORMAT};\nCOMMIT;")
     except sqlite3.Error:
         db.rollback()

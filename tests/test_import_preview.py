@@ -115,7 +115,8 @@ class ImportPreviewTests(unittest.TestCase):
         self.assertEqual(len(result["memory_ids"]), 2)
         service = KnowledgeQL(self.path)
         evidence = service.get_evidence(result["memory_ids"][0])
-        self.assertEqual(evidence["sources"][0]["raw_log"], shown["source"])
+        self.assertEqual((evidence["sources"][0]["raw_log"], evidence["sources"][0]["kept"]),
+                         (None, "excerpt"))
         # Only the candidate written before this import still holds its address.
         stored = self.files().decode("utf8", "ignore")
         self.assertEqual(leaked(stored), ["candidate"])

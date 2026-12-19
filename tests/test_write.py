@@ -103,7 +103,11 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(query("SELECT rowid FROM memories_fts WHERE memories_fts MATCH '離線執行'")["rows"], [[6]])
         self.assertEqual(query("SELECT count(*) FROM memories_vec")["rows"], [[6]])
         self.assertEqual(len(self.service.get_evidence(3)["sources"]), 2)
-        self.assertEqual(self.service.get_evidence(6)["sources"][0]["raw_log"], draft["source"])
+        source = self.service.get_evidence(6)["sources"][0]
+        # The default policy keeps the checked quote and a reference, not the source text.
+        self.assertEqual((source["raw_log"], source["kept"], source["episode"]),
+                         (None, "excerpt", "離線執行"))
+        self.assertEqual(source["reference"], self.file.name)
         with self.assertRaises(ValueError):
             self.approve(draft)
         with self.assertRaises(ValueError):

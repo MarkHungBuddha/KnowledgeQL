@@ -1,10 +1,10 @@
 INSERT INTO themes VALUES (7,'Storage'),(8,'Deployment'),(9,'Privacy');
 INSERT INTO theme_edges VALUES
     (7,8,'HARD_CONSTRAINT'),(8,7,'HARD_CONSTRAINT'),(8,9,'HARD_CONSTRAINT');
-INSERT INTO raw_logs VALUES
+INSERT INTO raw_logs(id, content, recorded_at) VALUES
     (1,'Choose PostgreSQL.',unixepoch('2026-01-01')),
     (2,'Switch to SQLite. Consider DuckDB. Run offline.',unixepoch('2026-06-01'));
-INSERT INTO episodes VALUES
+INSERT INTO episodes(id, raw_log_id, content, occurred_at) VALUES
     (1,1,'Initial decision',unixepoch('2026-01-01')),
     (2,2,'Revision',unixepoch('2026-06-01'));
 INSERT INTO memories VALUES
