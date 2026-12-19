@@ -1,0 +1,731 @@
+// KnowledgeQL preview. Plain ES module, no dependencies, builds DOM nodes without innerHTML.
+
+const TYPE = { DECISION: "決策", PROPOSAL: "提案", RULE: "規則", FACT: "事實", GAP: "資料缺口", HYPOTHESIS: "假設" };
+const TYPES = Object.keys(TYPE);
+const STATUS = { CURRENT: "現行", HISTORY: "歷史版本", ANY: "全部" };
+const EDGE = { HARD_CONSTRAINT: "硬性限制", RELATED: "相關" };
+const ARROW = { both: "↔", out: "→", in: "←" };
+const EXAMPLES = ["資料庫", "DuckDB", "原因", "備份", "登入", "Redis", "30 天"];
+
+const $ = (selector) => document.querySelector(selector);
+const main = $("#main");
+const input = $("#search-input");
+let shell = null;      // overview data for the sidebar
+let renderSeq = 0;
+
+// ---------- DOM helpers ----------
+
+function h(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  append(node, children);
+  return node;
+}
+
+// Replace the page content. Accepts nested arrays and skips empty values.
+function fill(...children) {
+  main.replaceChildren();
+  append(main, children);
+}
+
+function append(node, children) {
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const ICONS = {
+  info: ["M12 8h.01", "M11 12h1v5h1", "circle:12,12,9"],
+  alert: ["M12 8v5", "M12 16.5h.01", "M10.3 4.2 2.6 18a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"],
+  check: ["circle:12,12,9", "M8.5 12.5l2.5 2.5 4.5-5"],
+  history: ["M4 12a8 8 0 1 0 2.4-5.7", "M4 5v4h4", "M12 8v4l3 2"],
+  search: ["circle:11,11,6.5", "M16 16l4 4"],
+  file: ["M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M14 3v5h5"],
+  lock: ["M7 11V8a5 5 0 0 1 10 0v3", "M5 11h14v10H5z"],
+  chevron: ["M9 6l6 6-6 6"],
+  question: ["circle:12,12,9", "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.5", "M12 17h.01"],
+};
+
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const part of ICONS[name]) {
+    let el;
+    if (part.startsWith("circle:")) {
+      const [cx, cy, r] = part.slice(7).split(",");
+      el = document.createElementNS(SVG_NS, "circle");
+      el.setAttribute("cx", cx); el.setAttribute("cy", cy); el.setAttribute("r", r);
+    } else {
+      el = document.createElementNS(SVG_NS, "path");
+      el.setAttribute("d", part);
+    }
+    svg.append(el);
+  }
+  return svg;
+}
+
+// ---------- Formatting ----------
+
+// Stored times are UTC Unix seconds. Dates are shown in UTC to match VALID_AT.
+function day(ts) {
+  return ts === null || ts === undefined ? "" : new Date(ts * 1000).toISOString().slice(0, 10);
+}
+
+function period(m) {
+  if (m.valid_to) return `${day(m.valid_from)} – ${day(m.valid_to)}`;
+  return `${day(m.valid_from)} 起`;
+}
+
+function monthLabel(ts) {
+  const d = new Date(ts * 1000);
+  return `${d.getUTCFullYear()} 年 ${d.getUTCMonth() + 1} 月`;
+}
+
+function stateLabel(m) {
+  if (m.state === "current") {
+    if (m.type === "PROPOSAL") return ["尚未核准", "s-proposal"];
+    if (m.type === "GAP") return ["待補資料", "s-proposal"];
+    if (m.type === "HYPOTHESIS") return ["尚未證實", "s-proposal"];
+    return ["現行", "s-current"];
+  }
+  return [{ superseded: "已被取代", archived: "已封存", scheduled: "尚未生效", expired: "已失效" }[m.state], "s-" + m.state];
+}
+
+function typeChip(type) {
+  return h("span", { class: `chip t-${type}`, text: TYPE[type] || type });
+}
+
+function stateTag(m) {
+  const [label, cls] = stateLabel(m);
+  return h("span", { class: `state ${cls}`, text: label });
+}
+
+function idTag(id) {
+  return h("span", { class: "id", text: `#${id}` });
+}
+
+function highlight(text, terms) {
+  const usable = (terms || []).filter(Boolean);
+  if (!usable.length) return [text];
+  const lower = text.toLowerCase();
+  const marks = [];
+  for (const term of usable) {
+    const t = term.toLowerCase();
+    let at = lower.indexOf(t);
+    while (at !== -1) { marks.push([at, at + t.length]); at = lower.indexOf(t, at + t.length); }
+  }
+  marks.sort((a, b) => a[0] - b[0]);
+  const out = [];
+  let pos = 0;
+  for (const [start, end] of marks) {
+    if (start < pos) continue;
+    if (start > pos) out.push(text.slice(pos, start));
+    out.push(h("mark", { text: text.slice(start, end) }));
+    pos = end;
+  }
+  if (pos < text.length) out.push(text.slice(pos));
+  return out;
+}
+
+// ---------- Data ----------
+
+class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+async function api(path) {
+  let response;
+  try {
+    response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
+  } catch {
+    throw new ApiError(0, "連不上本機預覽服務。請確認終端機裡的 knowledgeql browse 仍在執行。");
+  }
+  let body = null;
+  try { body = await response.json(); } catch { /* handled below */ }
+  if (!response.ok) throw new ApiError(response.status, body && body.error ? body.error : `HTTP ${response.status}`);
+  return body;
+}
+
+// ---------- Routing ----------
+
+function parseRoute() {
+  const raw = location.hash.replace(/^#/, "") || "/";
+  const [path, query = ""] = raw.split("?");
+  return { path: path || "/", params: new URLSearchParams(query) };
+}
+
+function browseHref(params) {
+  const p = new URLSearchParams();
+  for (const key of ["q", "type", "status", "theme"]) {
+    if (params[key] !== undefined && params[key] !== null && params[key] !== "") p.set(key, params[key]);
+  }
+  return `#/browse?${p.toString()}`;
+}
+
+function go(href, { replace = false } = {}) {
+  if (replace) {
+    history.replaceState(null, "", href);
+    render();
+  } else if (location.hash === href) {
+    render();
+  } else {
+    location.hash = href;
+  }
+}
+
+function currentBrowse() {
+  const { path, params } = parseRoute();
+  if (path !== "/browse") return null;
+  return {
+    q: params.get("q") || "",
+    type: params.get("type") || "DECISION",
+    status: params.get("status") || "CURRENT",
+    theme: params.get("theme") || "",
+  };
+}
+
+// ---------- Shell ----------
+
+function markNav() {
+  const { path, params } = parseRoute();
+  let key = null;
+  if (path === "/") key = "home";
+  else if (path === "/changes") key = "changes";
+  else if (path === "/browse" && !params.get("q") && !params.get("theme")) {
+    const type = params.get("type") || "DECISION";
+    const status = params.get("status") || "CURRENT";
+    if (status === "CURRENT" && type === "DECISION") key = "decisions";
+    else if (status === "CURRENT" && type === "PROPOSAL") key = "proposals";
+    else if (status === "CURRENT" && type === "ANY") key = "all";
+    else if (status === "HISTORY" && type === "ANY") key = "history";
+  }
+  for (const link of document.querySelectorAll("[data-nav]")) {
+    if (link.dataset.nav === key) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const themeMatch = path.match(/^\/themes\/(\d+)$/);
+  for (const link of document.querySelectorAll("[data-theme]")) {
+    if (themeMatch && link.dataset.theme === themeMatch[1]) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+}
+
+async function loadShell() {
+  try {
+    shell = await api("/api/overview");
+  } catch {
+    shell = null;
+    return;
+  }
+  const t = shell.totals;
+  for (const [key, value] of Object.entries({ decisions: t.decisions, proposals: t.proposals, history: t.history })) {
+    const el = document.querySelector(`[data-count="${key}"]`);
+    if (el) el.textContent = value;
+  }
+  const nav = $("#theme-nav");
+  nav.replaceChildren(...shell.themes.map((theme) =>
+    h("a", { href: `#/themes/${theme.id}`, "data-theme": String(theme.id) },
+      h("span", { class: "theme-dot", "aria-hidden": "true" }), theme.name,
+      h("span", { class: "count", text: theme.decisions + theme.proposals + theme.others }))));
+  markNav();
+}
+
+function setMenu(open) {
+  $("#sidebar").classList.toggle("is-open", open);
+  $("#backdrop").hidden = !open;
+  $("#menu-button").setAttribute("aria-expanded", String(open));
+  $("#menu-button").setAttribute("aria-label", open ? "關閉導覽" : "開啟導覽");
+}
+
+// ---------- Shared pieces ----------
+
+function memoryRow(m, terms, showTheme = true) {
+  const old = m.state !== "current";
+  const sub = [showTheme ? h("span", { text: m.theme.name }) : null, idTag(m.id)];
+  if (m.supersedes_id && m.state === "current") sub.push(h("span", { text: `取代 #${m.supersedes_id}` }));
+  if (m.superseded_by_id) sub.push(h("span", { text: `已由 #${m.superseded_by_id} 取代` }));
+  if (!m.source_count) sub.push(h("span", { text: "沒有來源" }));
+  return h("li", {},
+    h("a", { class: `row${old ? " is-old" : ""}`, href: `#/memories/${m.id}` },
+      typeChip(m.type),
+      h("span", { class: "row-title" }, highlight(m.content, terms)),
+      h("span", { class: "row-side" }, stateTag(m), h("span", { text: period(m) })),
+      h("span", { class: "row-sub" }, sub)));
+}
+
+function memoryList(items, terms, showTheme = true) {
+  return h("ul", { class: "list" }, items.map((m) => memoryRow(m, terms, showTheme)));
+}
+
+function changeText(change) {
+  const type = TYPE[change.memory.type];
+  return {
+    added: `新增${type}`,
+    replaced: `${type}更新`,
+    archived: `${type}封存`,
+    expired: `${type}失效`,
+    superseded: `${type}被取代`,
+  }[change.kind];
+}
+
+function feedItem(change) {
+  const m = change.memory;
+  const was = change.previous
+    ? h("div", { class: "was" }, "取代 ", idTag(change.previous.id), " ", h("s", { text: change.previous.content }))
+    : null;
+  return h("li", { class: `k-${change.kind}` },
+    h("a", { href: `#/memories/${m.id}` },
+      h("div", { class: "when" }, `${day(change.at)} · ${changeText(change)} · ${m.theme.name}`),
+      h("div", { class: "what" }, m.content, " ", idTag(m.id)),
+      was));
+}
+
+function stateBox(iconName, title, text, ...actions) {
+  return h("div", { class: "state-box", role: "status" },
+    icon(iconName), h("h1", { tabindex: "-1", text: title }), text ? h("p", { text }) : null,
+    actions.length ? h("div", { class: "suggest" }, actions) : null);
+}
+
+function suggestions(label) {
+  return [h("p", { text: label }),
+    h("div", { class: "suggest" }, EXAMPLES.map((q) =>
+      h("a", { href: browseHref({ q, type: "ANY", status: "CURRENT" }), text: q })))];
+}
+
+function showError(error) {
+  document.title = "無法載入 · KnowledgeQL";
+  if (error.status === 401) {
+    fill(stateBox("lock", "工作階段已失效",
+      "預覽服務可能已重新啟動。請回到終端機，重新開啟它顯示的完整網址。"));
+    return;
+  }
+  if (error.status === 404) {
+    fill(stateBox("question", "找不到這個項目",
+      "這個編號在範例知識庫裡不存在，可能是網址打錯了。",
+      h("a", { href: "#/", text: "回到總覽" })));
+    return;
+  }
+  fill(stateBox("alert", "暫時無法載入", error.message,
+    h("button", { class: "button", type: "button", onclick: () => { loadShell(); render(); }, text: "重試" })));
+}
+
+function title(text) {
+  document.title = `${text} · KnowledgeQL`;
+}
+
+// ---------- Pages ----------
+
+async function homePage() {
+  const data = await api("/api/overview");
+  const t = data.totals;
+  title("總覽");
+  const blocks = data.themes.map((theme) => {
+    const extra = [];
+    if (theme.proposals) extra.push(`${theme.proposals} 項提案`);
+    if (theme.others) extra.push(`${theme.others} 項規則、事實等`);
+    if (theme.history) extra.push(`${theme.history} 個舊版本`);
+    return h("section", { class: "theme-block", "aria-labelledby": `theme-${theme.id}` },
+      h("div", { class: "theme-title" },
+        h("a", { id: `theme-${theme.id}`, href: `#/themes/${theme.id}`, text: theme.name }),
+        h("span", { class: "meta", text: `${theme.decisions} 項現行決策` })),
+      theme.current_decisions.length
+        ? h("ul", { class: "digest" }, theme.current_decisions.map((m) =>
+          h("li", {}, h("a", { href: `#/memories/${m.id}` },
+            h("span", { class: "bullet", "aria-hidden": "true" }), h("span", { class: "text" }, m.content, " ", idTag(m.id)),
+            h("span", { class: "since", text: `${day(m.valid_from)} 起` })))))
+        : h("p", { class: "empty-line", text: "這個主題還沒有現行決策。" }),
+      extra.length ? h("a", { class: "digest-more", href: `#/themes/${theme.id}`, text: `另有 ${extra.join("、")}` }) : null);
+  });
+  fill(
+    h("header", { class: "page-head" },
+      h("h1", { tabindex: "-1", text: "範例知識庫" }),
+      h("ul", { class: "stats" },
+        h("li", {}, h("b", { text: t.decisions }), "項現行決策"),
+        h("li", {}, h("b", { text: t.proposals }), "項提案"),
+        h("li", {}, h("b", { text: t.others }), "項規則、事實等其他記憶"),
+        h("li", {}, h("b", { text: t.history }), "個舊版本"),
+        h("li", {}, h("b", { text: t.themes }), "個主題"),
+        h("li", {}, "最後變更 ", h("b", { text: day(t.updated_at) }))),
+      h("p", { class: "notice" }, "這是內建的合成資料，只能瀏覽，不能修改。每筆記憶都能點開，查看版本沿革和對應的原文摘錄。")),
+    h("div", { class: "home" },
+      h("div", {},
+        h("div", { class: "section-head" }, h("h2", { text: "各主題的現行決策" }),
+          h("a", { class: "more", href: browseHref({ type: "DECISION", status: "CURRENT" }), text: "列出全部" })),
+        blocks),
+      h("aside", { class: "aside-panel", "aria-label": "最近變更" },
+        h("div", { class: "section-head" }, h("h2", { text: "最近變更" }),
+          h("a", { class: "more", href: "#/changes", text: "全部變更" })),
+        h("ul", { class: "feed" }, data.recent.map(feedItem)))));
+}
+
+function browseTitle(f) {
+  if (f.q) return `搜尋「${f.q}」`;
+  if (f.status === "CURRENT" && f.type === "DECISION") return "現行決策";
+  if (f.status === "CURRENT" && f.type === "PROPOSAL") return "提案";
+  if (f.status === "CURRENT" && f.type === "ANY") return "所有現行記憶";
+  if (f.status === "HISTORY" && f.type === "ANY") return "歷史版本";
+  const type = f.type === "ANY" ? "所有記憶" : TYPE[f.type];
+  return f.status === "CURRENT" ? `現行${type}` : `${type}・${STATUS[f.status]}`;
+}
+
+function browseLede(f) {
+  if (f.q) return "比對記憶內容中的關鍵字。多個關鍵字以空格分開時，每個都要出現。";
+  if (f.type === "DECISION" && f.status === "CURRENT") return "目前有效、已經拍板的決策。提案和舊版本不在這裡。";
+  if (f.type === "PROPOSAL") return "提過但還沒核准的想法。提案不是決策，通過前不應照著做。";
+  if (f.status === "HISTORY") return "已被新版取代或已封存的記憶，保留下來供追溯。";
+  return "目前有效的各類記憶，依類型和時間排序。";
+}
+
+async function browsePage() {
+  const f = currentBrowse();
+  const query = new URLSearchParams({ q: f.q, type: f.type, status: f.status });
+  if (f.theme) query.set("theme", f.theme);
+  const data = await api(`/api/search?${query}`);
+  if (input !== document.activeElement) input.value = f.q;
+  title(browseTitle(f));
+
+  const typeCounts = data.facets.type;
+  const total = TYPES.reduce((sum, t) => sum + typeCounts[t], 0);
+  const typeSeg = h("nav", { class: "seg", "aria-label": "依類型篩選" },
+    [["ANY", "全部", total], ...TYPES.map((t) => [t, TYPE[t], typeCounts[t]])].map(([value, label, n]) =>
+      h("a", {
+        href: browseHref({ ...f, type: value }),
+        "aria-current": f.type === value ? "true" : null,
+        class: n === 0 ? "is-zero" : null,
+      }, label, h("span", { class: "n", text: n }))));
+  const statusSeg = h("nav", { class: "seg", "aria-label": "依狀態篩選" },
+    Object.entries(STATUS).map(([value, label]) =>
+      h("a", { href: browseHref({ ...f, status: value }), "aria-current": f.status === value ? "true" : null },
+        label, h("span", { class: "n", text: data.facets.status[value] }))));
+  const themes = shell ? shell.themes : [];
+  const themeSelect = h("label", { class: "select" }, "主題",
+    h("select", {
+      onchange: (e) => go(browseHref({ ...f, theme: e.target.value })),
+    }, h("option", { value: "", text: "所有主題" }),
+    themes.map((t) => h("option", { value: String(t.id), selected: String(t.id) === f.theme, text: t.name }))));
+
+  let body;
+  if (!data.items.length) {
+    const elsewhere = [];
+    if (f.type !== "ANY" && total > 0) elsewhere.push(h("a", { href: browseHref({ ...f, type: "ANY" }), text: `看全部類型（${total}）` }));
+    if (f.status !== "ANY" && data.facets.status.ANY > 0) elsewhere.push(h("a", { href: browseHref({ ...f, status: "ANY" }), text: `含歷史版本（${data.facets.status.ANY}）` }));
+    if (f.theme) elsewhere.push(h("a", { href: browseHref({ ...f, theme: "" }), text: "不限主題" }));
+    body = h("div", { class: "empty-inline", role: "status" },
+      f.q && elsewhere.length
+        ? h("p", {}, h("strong", { text: `目前的篩選條件下，沒有符合「${f.q}」的記憶。` }), "放寬條件後可以看到其他結果。")
+        : f.q
+          ? h("p", {}, h("strong", { text: `找不到符合「${f.q}」的記憶。` }),
+            "知識庫可能沒有記錄這件事。搜尋只比對字面，問句請改用較短的關鍵字。")
+          : h("p", { text: "這個篩選條件下沒有記憶。" }),
+      elsewhere.length ? h("div", { class: "suggest" }, elsewhere) : suggestions("可以試試這些關鍵字："));
+  } else if (!f.q && !f.theme) {
+    const groups = new Map();
+    for (const m of data.items) {
+      if (!groups.has(m.theme.id)) groups.set(m.theme.id, { theme: m.theme, items: [] });
+      groups.get(m.theme.id).items.push(m);
+    }
+    body = [...groups.values()].sort((a, b) => a.theme.id - b.theme.id).map((g) => [
+      h("h2", { class: "group-title" }, h("a", { href: `#/themes/${g.theme.id}`, text: g.theme.name }),
+        h("span", { class: "id", text: String(g.items.length) })),
+      memoryList(g.items, data.terms, false)]);
+  } else {
+    body = memoryList(data.items, data.terms);
+  }
+
+  fill(
+    h("header", { class: "page-head" },
+      h("h1", { tabindex: "-1", text: browseTitle(f) }),
+      h("p", { class: "lede", text: browseLede(f) })),
+    h("div", { class: "filters" }, typeSeg, statusSeg, themeSelect),
+    data.items.length
+      ? h("p", { class: "result-meta", "aria-live": "polite",
+        text: `${data.items.length} 筆${data.truncated ? "（只列出前 100 筆，請縮小範圍）" : ""}` })
+      : null,
+    body);
+}
+
+async function themePage(id) {
+  const data = await api(`/api/themes/${id}`);
+  title(data.theme.name);
+  const byType = new Map(TYPES.map((t) => [t, []]));
+  for (const m of data.current) byType.get(m.type).push(m);
+  const notes = {
+    DECISION: "已核准、目前有效。",
+    PROPOSAL: "尚未核准，不能當成決策。",
+    GAP: "知識庫知道自己缺了這些資訊。",
+    HYPOTHESIS: "推測，還沒有證實。",
+  };
+  const sections = TYPES.filter((t) => byType.get(t).length).map((t) =>
+    h("section", { class: "section" },
+      h("div", { class: "section-head" }, h("h2", { text: t === "DECISION" ? "現行決策" : TYPE[t] }),
+        h("span", { class: "meta", text: byType.get(t).length })),
+      notes[t] ? h("p", { class: "section-note", text: notes[t] }) : null,
+      memoryList(byType.get(t), [], false)));
+  if (!byType.get("DECISION").length) {
+    sections.unshift(h("section", { class: "section" },
+      h("div", { class: "section-head" }, h("h2", { text: "現行決策" })),
+      h("p", { class: "empty-line", text: "這個主題目前沒有已核准的決策。" })));
+  }
+  const counts = TYPES.filter((t) => byType.get(t).length).map((t) => `${byType.get(t).length} 項${TYPE[t]}`);
+  fill(
+    h("nav", { class: "crumbs", "aria-label": "位置" }, h("a", { href: "#/", text: "總覽" }), h("span", { class: "sep", text: "/" }), h("span", { text: "主題" })),
+    h("header", { class: "page-head" },
+      h("h1", { tabindex: "-1", text: data.theme.name }),
+      h("p", { class: "lede", text: counts.length ? `現有 ${counts.join("、")}` : "這個主題目前沒有有效的記憶。" }),
+      data.related.length
+        ? h("div", { class: "related" }, "相關主題",
+          data.related.map((r) => h("a", { href: `#/themes/${r.id}`, title: `${EDGE[r.edge_type] || r.edge_type}（${ARROW[r.direction]}）` },
+            r.name, h("small", { text: `${ARROW[r.direction]} ${EDGE[r.edge_type] || r.edge_type}` }))))
+        : null),
+    sections,
+    data.history.length
+      ? h("details", { class: "history" },
+        h("summary", {}, icon("chevron"), "舊版本與已封存項目", h("span", { class: "meta", text: `${data.history.length} 筆` })),
+        memoryList(data.history, [], false))
+      : null);
+}
+
+function callout(m, history) {
+  const current = history.versions.find((v) => v.id === history.current_id);
+  if (m.state === "superseded") {
+    const next = m.superseded_by_id;
+    return h("div", { class: "callout c-old" }, icon("history"),
+      h("div", {}, h("strong", { text: "這是舊版本。" }), `已在 ${day(m.valid_to)} 由 `,
+        h("a", { href: `#/memories/${next}`, text: `#${next}` }), " 取代。",
+        current && current.id !== next ? ["目前有效的是 ", h("a", { href: `#/memories/${current.id}`, text: `#${current.id} ${current.content}` }), "。"] :
+          current ? ["現行內容：", h("a", { href: `#/memories/${current.id}`, text: current.content }), "。"] : null));
+  }
+  if (m.state === "archived") {
+    return h("div", { class: "callout c-old" }, icon("history"),
+      h("div", {}, h("strong", { text: "已封存。" }), `${day(m.valid_to)} 起不再有效，紀錄保留供追溯。`));
+  }
+  if (m.state === "expired" || m.state === "scheduled") {
+    return h("div", { class: "callout c-old" }, icon("history"),
+      h("div", {}, h("strong", { text: m.state === "expired" ? "已失效。" : "尚未生效。" }), `生效期間為 ${period(m)}。`));
+  }
+  if (m.type === "PROPOSAL") {
+    return h("div", { class: "callout c-proposal" }, icon("alert"),
+      h("div", {}, h("strong", { text: "這是提案，尚未核准。" }), "它還不是團隊的決策，不能當成現行做法。"));
+  }
+  if (m.type === "GAP") {
+    return h("div", { class: "callout c-gap" }, icon("question"),
+      h("div", {}, h("strong", { text: "資料缺口。" }), "紀錄裡沒有這項資訊。被問到時，應回答資料不足，不要推測。"));
+  }
+  if (m.type === "HYPOTHESIS") {
+    return h("div", { class: "callout c-proposal" }, icon("alert"),
+      h("div", {}, h("strong", { text: "這是假設，尚未證實。" }), "引用前請先確認。"));
+  }
+  const previous = history.versions.find((v) => v.id === m.supersedes_id);
+  return h("div", { class: "callout c-current" }, icon("check"),
+    h("div", {}, h("strong", { text: "目前有效。" }), `自 ${day(m.valid_from)} 起生效`,
+      m.supersedes_id
+        ? ["，取代 ", h("a", { href: `#/memories/${m.supersedes_id}`, text: `#${m.supersedes_id}` }),
+          previous ? `「${previous.content}」。` : "。"]
+        : "。"));
+}
+
+function excerptSection(ex) {
+  const items = [];
+  if (ex.status === "no_source") {
+    items.push(h("div", { class: "source-state" }, h("strong", { text: "沒有連結任何來源" }),
+      "這筆記憶沒有對應的原始紀錄，無法查證。"));
+  } else {
+    for (const e of ex.excerpts) {
+      if (e.kind === "verbatim") {
+        items.push(h("figure", { class: "quote" },
+          h("blockquote", { text: `「${e.text}」` }),
+          h("figcaption", { text: `來源紀錄 #${e.raw_log_id} · 片段 #${e.episode_id} · ${day(e.occurred_at)}` })));
+      } else if (e.kind === "not_verbatim") {
+        items.push(h("div", { class: "source-state" }, h("strong", { text: "尚無可引用的摘錄" }),
+          `來源紀錄 #${e.raw_log_id} 的片段標記為「${e.label || "（空白）"}」，不是原文逐字內容，不能當作引文。`));
+      } else {
+        items.push(h("div", { class: "source-state" }, h("strong", { text: "來源紀錄無法取得" }),
+          `片段 #${e.episode_id} 對應的原始紀錄已不存在或無法讀取。`));
+      }
+    }
+  }
+  return h("section", { class: "section", "aria-labelledby": "src-title" },
+    h("div", { class: "section-head" }, h("h2", { id: "src-title", text: "來源摘錄" }),
+      ex.excerpts.length ? h("span", { class: "meta", text: `${ex.excerpts.length} 段` }) : null),
+    items,
+    ex.excerpts.length ? h("p", { class: "fine", text: "只顯示與這筆記憶連結的句子。同一份紀錄的其他內容不會載入這個頁面。" }) : null);
+}
+
+function historySection(history, selectedId) {
+  const versions = history.versions;
+  return h("section", { class: "section", "aria-labelledby": "ver-title" },
+    h("div", { class: "section-head" }, h("h2", { id: "ver-title", text: "版本沿革" }),
+      h("span", { class: "meta", text: versions.length > 1 ? `${versions.length} 個版本` : "只有一個版本" })),
+    versions.length > 1
+      ? h("ol", { class: "versions" }, versions.map((v, i) => {
+        const selected = v.id === selectedId;
+        const inner = [
+          h("div", { class: "v-top" }, h("span", { text: `第 ${i + 1} 版` }), idTag(v.id), h("span", { text: period(v) }),
+            v.state === "current" ? h("span", { class: "v-current-tag", text: "現行" }) : stateTag(v),
+            selected ? h("span", { class: "v-here", text: "正在檢視" }) : null),
+          h("div", { class: "v-text", text: v.content })];
+        return h("li", { class: `${v.state === "current" ? "v-current" : ""}${selected ? " v-selected" : ""}` },
+          selected ? h("div", { class: "v-card", "aria-current": "true" }, inner)
+            : h("a", { class: "v-card", href: `#/memories/${v.id}` }, inner));
+      }))
+      : h("p", { class: "empty-line", text: "沒有被取代過，也沒有取代其他記憶。" }));
+}
+
+async function memoryPage(id) {
+  const [detail, history, excerpt] = await Promise.all([
+    api(`/api/memories/${id}`), api(`/api/memories/${id}/history`), api(`/api/memories/${id}/excerpt`)]);
+  const m = detail.memory;
+  title(`#${m.id} ${m.content}`);
+  const props = h("dl", { class: "props" },
+    h("dt", { text: "類型" }), h("dd", { text: TYPE[m.type] }),
+    h("dt", { text: "狀態" }), h("dd", {}, stateTag(m)),
+    h("dt", { text: "主題" }), h("dd", {}, h("a", { href: `#/themes/${m.theme.id}`, text: m.theme.name })),
+    h("dt", { text: "生效期間" }), h("dd", { text: period(m) }),
+    h("dt", { text: "編號" }), h("dd", {}, idTag(m.id)),
+    h("dt", { text: "來源" }), h("dd", { text: m.source_count ? `${m.source_count} 段` : "無" }));
+  const neighbours = detail.same_theme.length
+    ? h("section", {}, h("h2", { text: `${m.theme.name}的其他現行記憶` }),
+      h("ul", { class: "mini" }, detail.same_theme.map((n) =>
+        h("li", {}, h("a", { href: `#/memories/${n.id}` }, typeChip(n.type), h("span", { text: n.content }))))))
+    : null;
+  fill(
+    h("nav", { class: "crumbs", "aria-label": "位置" },
+      h("a", { href: "#/", text: "總覽" }), h("span", { class: "sep", text: "/" }),
+      h("a", { href: `#/themes/${m.theme.id}`, text: m.theme.name }), h("span", { class: "sep", text: "/" }),
+      h("span", { text: `#${m.id}` })),
+    h("div", { class: `detail${m.state === "current" ? "" : " is-old"}` },
+      h("article", {},
+        h("div", { class: "chips" }, typeChip(m.type), stateTag(m)),
+        h("h1", { tabindex: "-1", text: m.content }),
+        callout(m, history),
+        excerptSection(excerpt),
+        historySection(history, m.id)),
+      h("aside", { class: "side", "aria-label": "屬性" },
+        h("section", {}, h("h2", { text: "屬性" }), props),
+        neighbours)));
+}
+
+async function changesPage() {
+  const data = await api("/api/changes?limit=100");
+  title("最近變更");
+  const months = [];
+  for (const change of data.changes) {
+    const label = monthLabel(change.at);
+    if (!months.length || months[months.length - 1].label !== label) months.push({ label, items: [] });
+    months[months.length - 1].items.push(change);
+  }
+  fill(
+    h("header", { class: "page-head" },
+      h("h1", { tabindex: "-1", text: "最近變更" }),
+      h("p", { class: "lede", text: "依生效日排列的新增、更新與封存。「更新」代表新版本取代了舊版本。" })),
+    data.changes.length
+      ? h("div", { class: "changes" }, months.map((g) => [
+        h("h2", { class: "month", text: g.label }), h("ul", { class: "feed" }, g.items.map(feedItem))]))
+      : h("p", { class: "empty-line", text: "還沒有任何變更。" }));
+}
+
+// ---------- Render loop ----------
+
+async function render() {
+  const seq = ++renderSeq;
+  const { path } = parseRoute();
+  markNav();
+  setMenu(false);
+  const loading = setTimeout(() => {
+    if (seq === renderSeq) {
+      main.setAttribute("aria-busy", "true");
+      fill(h("div", { class: "skeleton", "aria-label": "載入中" }, Array.from({ length: 7 }, () => h("i"))));
+    }
+  }, 150);
+  const keepFocus = document.activeElement === input;
+  if (path !== "/browse" && !keepFocus) input.value = "";
+  try {
+    let page;
+    let match;
+    if (path === "/") page = homePage;
+    else if (path === "/browse") page = browsePage;
+    else if (path === "/changes") page = changesPage;
+    else if ((match = path.match(/^\/themes\/(\d{1,18})$/))) page = () => themePage(match[1]);
+    else if ((match = path.match(/^\/memories\/(\d{1,18})$/))) page = () => memoryPage(match[1]);
+    else throw new ApiError(404, "Not found");
+    await page();
+    if (seq !== renderSeq) return;
+    if (!keepFocus && renderSeq > 1) {
+      const heading = main.querySelector("h1");
+      if (heading) heading.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+  } catch (error) {
+    if (seq !== renderSeq) return;
+    showError(error);
+  } finally {
+    clearTimeout(loading);
+    if (seq === renderSeq) main.removeAttribute("aria-busy");
+  }
+}
+
+// ---------- Events ----------
+
+let typing = null;
+
+function searchFor(q, { replace }) {
+  const f = currentBrowse();
+  const base = f && f.q ? f : { type: "ANY", status: "CURRENT", theme: "" };
+  if (!q) {
+    if (f && f.q) go(browseHref({ ...f, q: "" }), { replace: true });
+    return;
+  }
+  go(browseHref({ ...base, q }), { replace: replace && Boolean(f && f.q) });
+}
+
+input.addEventListener("input", () => {
+  clearTimeout(typing);
+  typing = setTimeout(() => searchFor(input.value.trim(), { replace: true }), 250);
+});
+
+$("#search-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  clearTimeout(typing);
+  searchFor(input.value.trim(), { replace: false });
+});
+
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    clearTimeout(typing);
+    if (input.value) {
+      input.value = "";
+      searchFor("", { replace: true });
+    } else {
+      input.blur();
+    }
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const target = event.target;
+  const editing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement;
+  if ((event.key === "/" && !editing) || (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey))) {
+    event.preventDefault();
+    input.focus();
+    input.select();
+  } else if (event.key === "Escape" && $("#sidebar").classList.contains("is-open")) {
+    setMenu(false);
+    $("#menu-button").focus();
+  }
+});
+
+$("#menu-button").addEventListener("click", () => setMenu(!$("#sidebar").classList.contains("is-open")));
+$("#backdrop").addEventListener("click", () => setMenu(false));
+window.addEventListener("hashchange", render);
+
+loadShell().then(render);

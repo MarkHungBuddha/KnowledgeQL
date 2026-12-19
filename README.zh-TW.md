@@ -2,7 +2,7 @@
 
 [MIT 授權](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/LICENSE) · [發布前驗收與安全性審查](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/validation.zh-TW.md) · [CI](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
-[English](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.md) · 繁體中文
+[English](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.md) · 繁體中文 · [開發計畫](docs/roadmap.zh-TW.md)
 
 **[Codex、Claude Code、GitHub Copilot 與 Grok Build 快速上手](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.zh-TW.md)** · 免下載模型，先用範例查詢決策、核對原文。
 
@@ -37,6 +37,40 @@ python -m venv .venv
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+## 瀏覽範例知識庫（v0.2 預覽）
+
+v0.1.0 發行版沒有這個功能。請在專案目錄用 `python -m pip install .`（或上一節的 `-e .`）安裝，再執行：
+
+```sh
+knowledgeql browse --demo
+```
+
+指令會在暫存資料夾建立一份繁中合成知識庫，共 8 個主題、41 筆記憶和 29 份原始紀錄，涵蓋決策、提案、規則、事實、資料缺口、假設、被取代的舊版和撤回的提案。網頁只在 127.0.0.1 提供服務，啟動後會開啟預設瀏覽器，並在終端機印出含一次性存取碼的網址。按 Ctrl+C 停止，範例資料庫會一併刪除。加上 `--port 8765` 可固定連接埠，`--no-open` 則不自動開啟瀏覽器。不需要模型、API 金鑰或任何線上服務。
+
+網頁依主題列出現行決策，也能瀏覽提案、其他類型的記憶、舊版本與最近變更。每筆記憶都會標出狀態、版本沿革和支持它的那句原文。搜尋比對記憶內容中的關鍵字，可依類型、狀態（現行、歷史、全部）和主題篩選。按 `/` 或 Ctrl+K 可直接搜尋。
+
+| 項目 | 做法 |
+| --- | --- |
+| 網路 | 只監聽 127.0.0.1，拒絕其他 `Host` 標頭 |
+| 工作階段 | 需要啟動時印出的存取碼，存成該連接埠專用的 HttpOnly、SameSite=Strict Cookie |
+| 請求 | 只接受 GET 和 HEAD，並設定嚴格的 Content-Security-Policy。沒有任何端點接受 SQL 或檔案路徑 |
+| 來源 | 只回傳與記憶連結的那句引文，不回傳整份原始紀錄。若來源片段不是原文的逐字內容（例如 v0.1 範例的 `Revision`），畫面會標示「尚無可引用的摘錄」 |
+
+一定要加 `--demo`。預覽版還不能開啟自己的資料庫。
+
+網頁背後是固定參數的查詢，Python 也能直接呼叫。每個方法都回傳可轉成 JSON 的字典，不接受 SQL。
+
+| `KnowledgeQL` 方法 | 回傳內容 |
+| --- | --- |
+| `search_current(query="", theme_id=None, memory_type="DECISION")` | 目前有效的記憶。預設只列現行決策 |
+| `search_memories(query, theme_id, memory_type, status)` | `status` 可為 `CURRENT`、`HISTORY` 或 `ANY`，`memory_type` 可指定類型或 `ANY`。另附各類型和各狀態的筆數 |
+| `get_memory(id)` | 單筆記憶、狀態，以及同主題的其他現行記憶 |
+| `get_history(id)` | 沿 `supersedes_id` 連起來的所有版本，由舊到新排列，並指出現行版本 |
+| `get_excerpt(id)` | 連結的引文和來源編號。`status` 為 `available`、`no_excerpt`、`no_source` 或 `unavailable` |
+| `list_themes()`、`get_theme(id)`、`recent_changes(limit)`、`overview()` | 主題筆數與關聯、新增和取代紀錄，以及首頁摘要 |
+
+三個字以上的關鍵字使用 FTS5 trigram 索引，一、兩個字的關鍵字（中文很常見）改用字面比對。多個關鍵字都要出現才算符合。MCP 伺服器仍維持 v0.1 的四個工具。
 
 ## 試用 CLI
 

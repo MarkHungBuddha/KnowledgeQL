@@ -43,6 +43,15 @@ def create_database(path: Path, theme: str, demo: bool = False) -> dict:
     return {"group_id": 1, "dimensions": LocalE5.dimensions}
 
 
+def create_preview_database(path: Path) -> dict:
+    """Create the synthetic Traditional Chinese knowledge base used by browse --demo."""
+    path.touch(mode=0o600, exist_ok=False)
+    with closing(sqlite3.connect(path)) as db, db:
+        initialize(db, 2)
+        db.executescript(Path(__file__).with_name("demo.sql").read_text("utf8"))
+    return {"path": str(path)}
+
+
 @contextmanager
 def _connect(path: Path, *, write=False):
     mode = "rw" if write else "ro"

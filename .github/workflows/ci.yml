@@ -48,6 +48,8 @@ jobs:
           knowledgeql --db smoke.db schema
           knowledgeql --db demo.db demo
           knowledgeql --db demo.db evidence 2
+          python -c "from knowledgeql.browse import missing_assets; assert not missing_assets(), missing_assets()"
+          knowledgeql browse --help
 
   retrieval:
     runs-on: ubuntu-24.04

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>範例知識庫 · KnowledgeQL</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到主要內容</a>
+<div class="app">
+  <aside class="sidebar" id="sidebar" aria-label="導覽">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 8h8M8 12h5M8 16h8"/></svg>
+      <div>
+        <div class="brand-name">範例知識庫</div>
+        <div class="brand-sub">KnowledgeQL 預覽</div>
+      </div>
+    </div>
+    <nav class="nav" id="nav">
+      <a href="#/" data-nav="home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg>總覽</a>
+      <a href="#/browse?type=DECISION&amp;status=CURRENT" data-nav="decisions"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/></svg>現行決策<span class="count" data-count="decisions"></span></a>
+      <a href="#/browse?type=PROPOSAL&amp;status=CURRENT" data-nav="proposals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.6"/></svg>提案<span class="count" data-count="proposals"></span></a>
+      <a href="#/browse?type=ANY&amp;status=CURRENT" data-nav="all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>所有現行記憶</a>
+      <a href="#/browse?type=ANY&amp;status=HISTORY" data-nav="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 5v4h4"/><path d="M12 8v4l3 2"/></svg>歷史版本<span class="count" data-count="history"></span></a>
+      <a href="#/changes" data-nav="changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 3 3 7-7"/><path d="M15 8h4v4"/></svg>最近變更</a>
+    </nav>
+    <div class="nav-section">
+      <div class="nav-heading" id="themes-heading">主題</div>
+      <nav class="nav themes" id="theme-nav" aria-labelledby="themes-heading"></nav>
+    </div>
+    <div class="sidebar-foot">
+      <span class="dot-muted" aria-hidden="true"></span>合成資料・唯讀・只在這台電腦
+    </div>
+  </aside>
+  <div class="backdrop" id="backdrop" hidden></div>
+  <div class="workspace">
+    <header class="topbar">
+      <button class="icon-button menu-button" id="menu-button" type="button" aria-label="開啟導覽" aria-controls="sidebar" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <form class="search" id="search-form" role="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <label class="visually-hidden" for="search-input">搜尋知識庫</label>
+        <input id="search-input" name="q" type="search" autocomplete="off" spellcheck="false" maxlength="100" placeholder="搜尋決策、提案、規則…">
+        <kbd class="search-key" aria-hidden="true">/</kbd>
+      </form>
+    </header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<noscript><p class="noscript">這個頁面需要啟用 JavaScript。</p></noscript>
+</body>
+</html>

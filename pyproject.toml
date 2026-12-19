@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "knowledgeql"
-version = "0.1.0"
+version = "0.2.0.dev0"
 license = "MIT"
 license-files = ["LICENSE"]
 description = "SQL queries and reviewed updates for local agent memory"
@@ -27,4 +27,4 @@ packages = ["knowledgeql"]
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools.package-data]
-knowledgeql = ["schema.sql", "sample.sql"]
+knowledgeql = ["schema.sql", "sample.sql", "demo.sql", "web/*"]

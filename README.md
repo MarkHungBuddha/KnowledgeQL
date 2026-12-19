@@ -2,7 +2,7 @@
 
 [MIT License](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/LICENSE) · [Release checks and security](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/validation.md) · [CI](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
-English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.zh-TW.md)
+English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.zh-TW.md) · [Development roadmap (Traditional Chinese)](docs/roadmap.zh-TW.md)
 
 **[Quick start for Codex, Claude Code, GitHub Copilot and Grok Build](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md)** · Try a sample decision and verify its source without downloading a model.
 
@@ -37,6 +37,40 @@ On macOS, use `uv venv --managed-python --python 3.14 --seed .venv` instead of t
 python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
+
+## Browse the sample knowledge base (v0.2 preview)
+
+This preview is not in the v0.1.0 release. Install from a checkout with `python -m pip install .` (or `-e .` as above), then run:
+
+```sh
+knowledgeql browse --demo
+```
+
+The command builds a synthetic Traditional Chinese knowledge base in a temporary folder: 8 themes, 41 memories and 29 source records, covering decisions, proposals, rules, facts, knowledge gaps, hypotheses, replaced versions and withdrawn proposals. It serves the page on 127.0.0.1, opens your default browser and prints the address with a one-time token. Press Ctrl+C to stop; the sample database is deleted on exit. Use `--port 8765` for a fixed port and `--no-open` to skip the browser. No model, API key or online service is needed.
+
+The page lists current decisions by theme, proposals, other memory types, earlier versions and recent changes. Each memory shows its state, its version timeline and the quote that supports it. Search matches keywords in memory text and filters by type, status (current, history, all) and theme. Press `/` or Ctrl+K to search.
+
+| Control | Behaviour |
+| --- | --- |
+| Network | Listens on 127.0.0.1 only and rejects other `Host` headers |
+| Session | Requires the token printed at launch, kept in an HttpOnly, SameSite=Strict cookie for that port |
+| Requests | GET and HEAD only, with a strict Content-Security-Policy. No endpoint accepts SQL or file paths |
+| Sources | Returns only the quote linked to a memory, never the whole raw log. A source label that is not a verbatim part of its record, such as `Revision` in the v0.1 sample, is shown as "no citable excerpt" |
+
+`--demo` is required. The preview cannot open your own database yet.
+
+The page uses fixed-parameter queries that Python callers can use too. Each method returns JSON-ready dictionaries and takes no SQL.
+
+| `KnowledgeQL` method | Returns |
+| --- | --- |
+| `search_current(query="", theme_id=None, memory_type="DECISION")` | Memories in effect now. The default lists current decisions only |
+| `search_memories(query, theme_id, memory_type, status)` | `status` is `CURRENT`, `HISTORY` or `ANY`; `memory_type` is a type or `ANY`. Includes per-type and per-status counts |
+| `get_memory(id)` | One memory with its state and current neighbours in the same theme |
+| `get_history(id)` | Every version linked through `supersedes_id`, oldest first, and the current one |
+| `get_excerpt(id)` | Linked quotes and source IDs. `status` is `available`, `no_excerpt`, `no_source` or `unavailable` |
+| `list_themes()`, `get_theme(id)`, `recent_changes(limit)`, `overview()` | Theme counts and relations, additions and replacements, and a home-page summary |
+
+Keywords of three or more characters use the FTS5 trigram index. One- and two-character keywords, common in Chinese, use a literal substring match. Every keyword must appear. The MCP server still exposes the four v0.1 tools.
 
 ## CLI quick start
 

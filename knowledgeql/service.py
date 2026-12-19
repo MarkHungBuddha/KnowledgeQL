@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import math
 from pathlib import Path
 
+from . import catalog
 from .embedding import Encoder
 from .reader import _execute, read_connection
 from .transpiler import Plan, TABLES, compile_query, transpile
@@ -79,3 +80,41 @@ class KnowledgeQL:
             "found": bool(rows),
             "sources": [dict(zip(columns, row, strict=True)) for row in rows if row[0] is not None],
         }
+
+    # Fixed-parameter views for the local browser and future shared tools. They take no
+    # SQL and return linked excerpts only, never whole raw logs.
+
+    def search_current(self, query: str = "", theme_id: int | None = None,
+                       memory_type: str = "DECISION", limit: int = 50) -> dict:
+        """Find memories in effect now, by keyword, theme and type. Defaults to decisions."""
+        return catalog.search_current(self.path, query, theme_id, memory_type, limit)
+
+    def search_memories(self, query: str = "", theme_id: int | None = None,
+                        memory_type: str = "DECISION", status: str = "CURRENT",
+                        limit: int = 50) -> dict:
+        """Find current (CURRENT), earlier (HISTORY) or all (ANY) memories."""
+        return catalog.search_memories(self.path, query, theme_id, memory_type, status, limit)
+
+    def get_memory(self, memory_id: int) -> dict:
+        """Return one memory, its state and current neighbours in the same theme."""
+        return catalog.get_memory(self.path, memory_id)
+
+    def get_history(self, memory_id: int) -> dict:
+        """Return every version linked to this memory through supersedes_id, oldest first."""
+        return catalog.get_history(self.path, memory_id)
+
+    def get_excerpt(self, memory_id: int) -> dict:
+        """Return only the quotes linked to this memory and their source IDs."""
+        return catalog.get_excerpt(self.path, memory_id)
+
+    def list_themes(self) -> dict:
+        return catalog.list_themes(self.path)
+
+    def get_theme(self, theme_id: int) -> dict:
+        return catalog.get_theme(self.path, theme_id)
+
+    def recent_changes(self, limit: int = 30) -> dict:
+        return catalog.recent_changes(self.path, limit)
+
+    def overview(self) -> dict:
+        return catalog.overview(self.path)

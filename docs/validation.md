@@ -51,3 +51,26 @@ bandit -r knowledgeql scripts
 ```
 
 The last command includes medium findings and may exit nonzero. Review each finding before release. Do not include real memory text, database files or model credentials in public reports.
+
+## v0.2 preview checks
+
+Checks for `knowledgeql browse --demo` fall into automated tests, browser checks and user trials. The first two ran on 2026-12-20 on Windows 11 with Python 3.14.7. User trials have not started.
+
+| Area | Method | Result |
+| --- | --- | --- |
+| Queries and history | [test_catalog.py](../tests/test_catalog.py): current decisions by default, keywords and filters, a three-version chain, withdrawn proposals, facet counts | Pass |
+| Source isolation | The excerpt for #2, from Python and from the web API, contains no other sentence of the shared record. Detail, history and excerpt responses for all 41 memories contain no line that exists only in a raw log. The v0.1 sample label `Revision` is never cited | Pass |
+| Local web server | [test_browse.py](../tests/test_browse.py): loopback binding, Host check, token and cookie, cross-site and write requests refused, static files and security headers, no SQL, path or raw-log endpoint | Pass |
+| Existing behaviour | All 60 tests, including local E5 and Qwen2.5-0.5B on llama.cpp. Retrieval benchmark, filter then rank: 21/24 in the top five | Pass, none skipped |
+| Clean install | Build a wheel, install it in a new virtual environment outside the checkout, run `pip check`, start `knowledgeql browse --demo` from another folder and fetch the page, static files and API | Pass |
+| Browser | Desktop 1440×900 and phone 375×812. A script visited 72 pages and filter combinations for error screens, dead links and horizontal overflow. Search, filters, themes, version history, keyboard shortcuts, back navigation, a stopped server and an expired session were also tried by hand | No dead links or overflow. The console shows only the 404 responses from the deliberate missing-ID check, no JavaScript errors |
+
+Acceptance questions, with what the page should show:
+
+1. Which database is current? (Search 資料庫: decision #2 本機資料庫改用 SQLite, marked current)
+2. What did the previous version use? (#2's history lists #1 本機資料庫採用 PostgreSQL, 2026-01-12 to 2026-06-01, replaced)
+3. Was DuckDB approved? (Search DuckDB: only proposal #3, marked not approved)
+4. Which record proves the change? (#2's excerpt 本機資料庫改用 SQLite，取代 PostgreSQL。 from record #2)
+5. Why did the database change? (Not recorded. #2's excerpt states only the decision, and gap #5 in the same theme says the reason was not written down and has no source. Searching 為什麼 returns nothing)
+
+**Pending:** the five-person trial in the [roadmap](roadmap.zh-TW.md) has not run. There are no user test results yet.
