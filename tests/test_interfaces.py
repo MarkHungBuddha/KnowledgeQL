@@ -14,7 +14,9 @@ from fastmcp.client.transports import StdioTransport
 
 from knowledgeql import initialize
 from knowledgeql.embedding import LocalE5, rebuild_index
+from knowledgeql.server import FIXED_TOOLS, SQL_TOOLS
 from knowledgeql.service import KnowledgeQL
+from knowledgeql.write import create_preview_database
 
 ROOT = Path(__file__).resolve().parents[1]
 QUERY = "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
@@ -86,9 +88,10 @@ class InterfaceTests(unittest.TestCase):
         self.cli("query", "DELETE FROM memories", success=False)
         self.cli("query", SEMANTIC, success=False)
 
-    def client(self, *options):
+    def client(self, *options, serve=()):
         transport = StdioTransport(command=sys.executable,
-                                   args=["-m", "knowledgeql", "--db", str(self.path), *options, "serve"],
+                                   args=["-m", "knowledgeql", "--db", str(self.path), *options,
+                                         "serve", *serve],
                                    cwd=str(ROOT), env={"KNOWLEDGEQL_E5_DIR": "", "PYTHONUTF8": "1"})
         return Client(transport)
 
@@ -97,7 +100,8 @@ class InterfaceTests(unittest.TestCase):
             async with self.client() as client:
                 tools = await client.list_tools()
                 self.assertEqual({t.name for t in tools}, {
-                    "describe_schema", "query_memory", "explain_query", "get_evidence"})
+                    "describe_schema", "query_memory", "explain_query", "get_evidence",
+                    "search_current", "get_memory", "get_history", "get_excerpt"})
                 for tool in tools:
                     self.assertTrue(tool.annotations.read_only_hint)
                 calls = [("describe_schema", {}), ("query_memory", {"sql": QUERY}),
@@ -115,6 +119,14 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(result.structured_content["rows"], [[2, "SQLite"]])
 
         asyncio.run(asyncio.wait_for(run(), timeout=45))
+
+    def test_mcp_rejects_unknown_tool_set(self):
+        result = subprocess.run([sys.executable, "-m", "knowledgeql", "--db", str(self.path),
+                                 "serve", "--tools", "sql"], capture_output=True, encoding="utf8",
+                                cwd=ROOT, env=os.environ | {"PYTHONUTF8": "1"}, timeout=30)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("Traceback", result.stderr)
 
     @unittest.skipUnless(os.getenv("KNOWLEDGEQL_E5_DIR"), "Set KNOWLEDGEQL_E5_DIR for local semantic search")
     def test_local_model_over_both_transports(self):
@@ -139,3 +151,92 @@ class InterfaceTests(unittest.TestCase):
                 self.assertEqual(result.structured_content, expected)
 
         asyncio.run(asyncio.wait_for(run(), timeout=60))
+
+
+class FixedViewMcpTests(unittest.TestCase):
+    """Agents get the same answers as the local browser, on the browser's demo database."""
+
+    # Raw log #2 also records these; get_excerpt(2) must quote only the SQLite sentence.
+    OTHER_SENTENCES = ("DuckDB", "離線")
+    CALLS = [
+        ("search_current", {}),
+        ("search_current", {"query": "資料庫"}),
+        ("search_current", {"query": "DuckDB", "memory_type": "PROPOSAL"}),
+        ("search_current", {"theme_id": 1, "memory_type": "ANY", "limit": 5}),
+        ("get_memory", {"memory_id": 2}),
+        ("get_memory", {"memory_id": 999}),
+        ("get_history", {"memory_id": 2}),
+        ("get_history", {"memory_id": 1}),
+        ("get_excerpt", {"memory_id": 2}),
+        ("get_excerpt", {"memory_id": 41}),
+        ("get_excerpt", {"memory_id": 5}),
+    ]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "demo.db"
+        create_preview_database(self.path)
+        self.service = KnowledgeQL(self.path)
+
+    client = InterfaceTests.client
+
+    def test_fixed_views_match_python(self):
+        async def run():
+            async with self.client() as client:
+                for name, args in self.CALLS:
+                    with self.subTest(tool=name, args=args):
+                        result = await client.call_tool(name, args)
+                        self.assertEqual(result.structured_content,
+                                         getattr(self.service, name)(**args))
+                for name, args in [("search_current", {"memory_type": "SECRET"}),
+                                   ("search_current", {"limit": 0}),
+                                   ("get_history", {"memory_id": -1}),
+                                   ("get_excerpt", {"memory_id": True})]:
+                    with self.subTest(tool=name, args=args):
+                        denied = await client.call_tool(name, args, raise_on_error=False)
+                        self.assertTrue(denied.is_error)
+
+        asyncio.run(asyncio.wait_for(run(), timeout=45))
+
+    def test_excerpt_over_mcp_omits_rest_of_raw_log(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            raw_log = db.execute("SELECT content FROM raw_logs WHERE id = 2").fetchone()[0]
+        for other in self.OTHER_SENTENCES:
+            self.assertIn(other, raw_log)
+
+        async def run():
+            async with self.client(serve=("--tools", "fixed")) as client:
+                result = await client.call_tool("get_excerpt", {"memory_id": 2})
+                payload = json.dumps(result.structured_content, ensure_ascii=False)
+                texts = [c.text for c in result.content if hasattr(c, "text")]
+                self.assertEqual([e["text"] for e in result.structured_content["excerpts"]],
+                                 ["本機資料庫改用 SQLite，取代 PostgreSQL。"])
+                for other in self.OTHER_SENTENCES:
+                    self.assertNotIn(other, payload)
+                    for text in texts:
+                        self.assertNotIn(other, text)
+
+        asyncio.run(asyncio.wait_for(run(), timeout=45))
+
+    def test_fixed_tool_set_hides_sql_and_raw_logs(self):
+        async def run():
+            async with self.client(serve=("--tools", "fixed")) as client:
+                tools = await client.list_tools()
+                self.assertEqual([t.name for t in tools], list(FIXED_TOOLS))
+                for tool in tools:
+                    self.assertTrue(tool.annotations.read_only_hint)
+                    self.assertFalse(tool.annotations.destructive_hint)
+                    self.assertFalse(tool.annotations.open_world_hint)
+                for name in SQL_TOOLS:
+                    with self.subTest(tool=name):
+                        args = {"memory_id": 2} if name == "get_evidence" else {"sql": "SELECT 1"}
+                        if name == "describe_schema":
+                            args = {}
+                        hidden = await client.call_tool(name, args, raise_on_error=False)
+                        self.assertTrue(hidden.is_error)
+                        self.assertNotIn("DuckDB", str(hidden.content))
+                result = await client.call_tool("search_current", {"query": "資料庫"})
+                self.assertEqual(result.structured_content, self.service.search_current("資料庫"))
+
+        asyncio.run(asyncio.wait_for(run(), timeout=45))

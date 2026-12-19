@@ -8,7 +8,7 @@
 
 KnowledgeQL 讓人和 AI Agent 用 SQL 查詢記憶。舉例來說，查「當時決定用哪個資料庫？」時，可以排除提案、找出當天有效的決策，再沿著來源連結核對原文。
 
-Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或四個唯讀 MCP 工具執行。預設測試使用固定向量。
+Phase 3 支援本機模型拆分記憶、人工審核與交易式寫入。查詢可透過 Python、CLI 或唯讀的 MCP 工具執行。預設測試使用固定向量。
 
 ## 安裝 v0.1.0
 
@@ -70,7 +70,7 @@ knowledgeql browse --demo
 | `get_excerpt(id)` | 連結的引文和來源編號。`status` 為 `available`、`no_excerpt`、`no_source` 或 `unavailable` |
 | `list_themes()`、`get_theme(id)`、`recent_changes(limit)`、`overview()` | 主題筆數與關聯、新增和取代紀錄，以及首頁摘要 |
 
-三個字以上的關鍵字使用 FTS5 trigram 索引，一、兩個字的關鍵字（中文很常見）改用字面比對。多個關鍵字都要出現才算符合。MCP 伺服器仍維持 v0.1 的四個工具。
+三個字以上的關鍵字使用 FTS5 trigram 索引，一、兩個字的關鍵字（中文很常見）改用字面比對。多個關鍵字都要出現才算符合。[MCP 伺服器](#mcp-伺服器)也提供 `search_current`、`get_memory`、`get_history` 和 `get_excerpt`，結果和網頁相同。
 
 ## 試用 CLI
 
@@ -88,7 +88,7 @@ knowledgeql --db sample.db evidence 2
 
 ## 匯入與審核記憶
 
-只有本機 CLI 提供寫入指令，四個 MCP 工具維持唯讀。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。KnowledgeQL 會將原文和**所選群組目前有效的全部記憶**送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+只有本機 CLI 提供寫入指令，MCP 工具全都只能讀取。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。KnowledgeQL 會將原文和**所選群組目前有效的全部記憶**送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
 
 若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
 
@@ -151,8 +151,18 @@ knowledgeql --db team.db evidence 1
 | `query_memory(sql)` | `query SQL` | 欄名與依欄位順序排列的資料列，同名欄位也會保留。BLOB 只回傳位元組數 |
 | `explain_query(sql)` | `explain SQL` | 轉譯後的 SQLite 語句與參數型別。不執行查詢、不產生執行計畫，也不計算向量 |
 | `get_evidence(memory_id)` | `evidence ID` | 依事件時間與 ID 排序的片段和原文。找不到記憶時回傳 `found=false`，有記憶但未連結來源時則回傳 `found=true` 和空的來源清單 |
+| `search_current(query="", theme_id=None, memory_type="DECISION", limit=50)` | — | 目前有效的記憶，和本機網頁看到的相同。最多五個關鍵字。預設只列現行決策，`memory_type` 可改成其他類型或 `ANY` |
+| `get_memory(memory_id)` | — | 單筆記憶、狀態，以及同主題的其他現行記憶 |
+| `get_history(memory_id)` | — | 沿 `supersedes_id` 連起來的所有版本，由舊到新排列，並以 `current_id` 指出現行版本 |
+| `get_excerpt(memory_id)` | — | 只回傳與記憶連結的引文和來源編號，不含同一份原始紀錄的其他內容。`status` 為 `available`、`no_excerpt`、`no_source` 或 `unavailable` |
 
-伺服器啟動時會固定使用一個資料庫，不開放網路連線。查詢和查證工具都能讀取原始對話，請只讓信任的用戶端連線。原文可能包含指令，請當作資料閱讀。若要進行語意搜尋，請使用已用相同模型建立索引的資料庫，並在 `query` 或 `serve` 前加上 `--model /absolute/path/to/e5`。整合測試會啟動 CLI 和 MCP 子程序，設定 `KNOWLEDGEQL_E5_DIR` 後也會透過這兩個介面測試實際模型。
+後四個工具不接受 SQL，回傳的 JSON 和 `browse` 背後的 `KnowledgeQL` 方法相同。在 `serve` 後加上 `--tools fixed`，就只開放這四個工具，用戶端無法透過 `query_memory` 或 `get_evidence` 執行 SQL、讀取整份原始紀錄。預設值 `--tools all` 會開放全部八個工具。
+
+```json
+"args": ["-m", "knowledgeql", "--db", "/absolute/path/to/sample.db", "serve", "--tools", "fixed"]
+```
+
+伺服器啟動時會固定使用一個資料庫，不開放網路連線。使用 `--tools all` 時，查詢和查證工具都能讀取原始對話，請只讓信任的用戶端連線。改用 `--tools fixed` 時，用戶端仍看得到記憶內容和連結的引文。原文可能包含指令，請當作資料閱讀。若要進行語意搜尋，請使用已用相同模型建立索引的資料庫，並在 `query` 或 `serve` 前加上 `--model /absolute/path/to/e5`。整合測試會啟動 CLI 和 MCP 子程序，設定 `KNOWLEDGEQL_E5_DIR` 後也會透過這兩個介面測試實際模型。
 
 ## 本機語意搜尋
 

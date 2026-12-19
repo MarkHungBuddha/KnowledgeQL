@@ -86,7 +86,10 @@ class KnowledgeQL:
 
     def search_current(self, query: str = "", theme_id: int | None = None,
                        memory_type: str = "DECISION", limit: int = 50) -> dict:
-        """Find memories in effect now, by keyword, theme and type. Defaults to decisions."""
+        """Find memories in effect now, by up to five keywords, theme and type.
+
+        memory_type is DECISION (default), PROPOSAL, RULE, FACT, GAP, HYPOTHESIS or ANY.
+        """
         return catalog.search_current(self.path, query, theme_id, memory_type, limit)
 
     def search_memories(self, query: str = "", theme_id: int | None = None,

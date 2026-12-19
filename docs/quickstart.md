@@ -102,7 +102,7 @@ Expect **SQLite, memory 2**. PostgreSQL was superseded and DuckDB is a proposal.
 
 ## Before using real data
 
-- The four MCP tools are read-only. Use `explain_query` to inspect SQL. Follow the [review workflow](../README.md#import-and-review-memories) to create your own database and update the client path.
+- All MCP tools are read-only. Use `explain_query` to inspect SQL. Add `--tools fixed` after `serve` to expose only `search_current`, `get_memory`, `get_history` and `get_excerpt`, which take no SQL and return linked quotes instead of whole raw logs. The prompt above needs the default tool set, because this sample's source is a label, not a citable quote. Follow the [review workflow](../README.md#import-and-review-memories) to create your own database and update the client path.
 - The demo uses two-dimensional vectors. Do not connect E5 to it. For an E5-indexed database add `--model /absolute/path/to/e5` before `serve`.
 - **Tool results may reach your client's model provider**, including full original conversations. Only connect data you are allowed to share.
 - In WSL, SSH or containers, check that Python and the database are accessible where the MCP process runs.

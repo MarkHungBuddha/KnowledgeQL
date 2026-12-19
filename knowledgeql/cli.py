@@ -1,5 +1,6 @@
 """JSON CLI and local stdio server launcher."""
 
+from enum import Enum
 import json
 from pathlib import Path
 import sqlite3
@@ -120,12 +121,20 @@ def reject(ctx: typer.Context, review_id: int):
     emit(write.reject, ctx.obj.path, review_id)
 
 
+class ToolSet(str, Enum):
+    all = "all"
+    fixed = "fixed"
+
+
 @app.command()
-def serve(ctx: typer.Context):
-    """Run the four read-only MCP tools over stdio."""
+def serve(ctx: typer.Context,
+          tools: ToolSet = typer.Option(ToolSet.all, "--tools",
+                                        help="all: SQL and fixed views. fixed: fixed views only, "
+                                             "no SQL and no whole raw logs.")):
+    """Run read-only MCP tools over stdio."""
     from .server import create_server
 
-    create_server(ctx.obj).run(transport="stdio", show_banner=False)
+    create_server(ctx.obj, tools.value).run(transport="stdio", show_banner=False)
 
 
 @app.command()

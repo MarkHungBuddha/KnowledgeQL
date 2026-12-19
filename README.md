@@ -70,7 +70,7 @@ The page uses fixed-parameter queries that Python callers can use too. Each meth
 | `get_excerpt(id)` | Linked quotes and source IDs. `status` is `available`, `no_excerpt`, `no_source` or `unavailable` |
 | `list_themes()`, `get_theme(id)`, `recent_changes(limit)`, `overview()` | Theme counts and relations, additions and replacements, and a home-page summary |
 
-Keywords of three or more characters use the FTS5 trigram index. One- and two-character keywords, common in Chinese, use a literal substring match. Every keyword must appear. The MCP server still exposes the four v0.1 tools.
+Keywords of three or more characters use the FTS5 trigram index. One- and two-character keywords, common in Chinese, use a literal substring match. Every keyword must appear. The [MCP server](#mcp-server) exposes `search_current`, `get_memory`, `get_history` and `get_excerpt` with the same results.
 
 ## CLI quick start
 
@@ -88,7 +88,7 @@ The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `pyt
 
 ## Import and review memories
 
-Only the local CLI writes to the database. The four MCP tools remain read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. KnowledgeQL sends the source and **all currently valid memories in the selected group** to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+Only the local CLI writes to the database. All MCP tools are read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. KnowledgeQL sends the source and **all currently valid memories in the selected group** to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
 
 For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
 
@@ -151,8 +151,18 @@ Run `knowledgeql --db sample.db serve` over stdio, or let an MCP client start th
 | `query_memory(sql)` | `query SQL` | Columns and positional rows, including duplicate column names. BLOBs return only their length in bytes |
 | `explain_query(sql)` | `explain SQL` | Rewritten SQLite and parameter types. No execution, query plan or embedding inference |
 | `get_evidence(memory_id)` | `evidence ID` | Linked episodes and raw logs, ordered by episode time and ID. Missing memories have `found=false`. Unlinked memories have `found=true` and empty sources |
+| `search_current(query="", theme_id=None, memory_type="DECISION", limit=50)` | — | Memories in effect now, as on the local web page. Up to five keywords. The default lists current decisions only; `memory_type` takes another type or `ANY` |
+| `get_memory(memory_id)` | — | One memory with its state and current neighbours in the same theme |
+| `get_history(memory_id)` | — | Every version linked through `supersedes_id`, oldest first, and `current_id` |
+| `get_excerpt(memory_id)` | — | Only the quotes linked to the memory and their source IDs, never the rest of the raw log. `status` is `available`, `no_excerpt`, `no_source` or `unavailable` |
 
-The host selects one database at startup. No network listener is opened. Connect only trusted clients since queries and evidence can expose original conversations. Treat stored text as untrusted input. For semantic queries, use a database indexed with the matching model and add `--model /absolute/path/to/e5` before `query` or `serve`. The test suite starts real CLI and MCP subprocesses. Setting `KNOWLEDGEQL_E5_DIR` enables the optional model tests on both transports.
+The last four tools take no SQL and return the same JSON as the `KnowledgeQL` methods behind `browse`. Add `--tools fixed` after `serve` to expose only those four, so the client cannot run SQL or read whole raw logs through `query_memory` or `get_evidence`. The default, `--tools all`, exposes all eight.
+
+```json
+"args": ["-m", "knowledgeql", "--db", "/absolute/path/to/sample.db", "serve", "--tools", "fixed"]
+```
+
+The host selects one database at startup. No network listener is opened. With `--tools all`, connect only trusted clients since queries and evidence can expose original conversations. With `--tools fixed`, clients still read memory text and linked quotes. Treat stored text as untrusted input. For semantic queries, use a database indexed with the matching model and add `--model /absolute/path/to/e5` before `query` or `serve`. The test suite starts real CLI and MCP subprocesses. Setting `KNOWLEDGEQL_E5_DIR` enables the optional model tests on both transports.
 
 ## Local semantic search
 
