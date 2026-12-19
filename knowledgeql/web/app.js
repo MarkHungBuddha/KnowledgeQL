@@ -1,4 +1,7 @@
-// KnowledgeQL preview. Plain ES module, no dependencies, builds DOM nodes without innerHTML.
+import { sourceIndex, sourceName, originalLink, localOriginal, description } from "./sources.js";
+import { importPage, reviewPage } from "./import.js";
+
+// KnowledgeQL browser. Plain ES module, no dependencies, builds DOM nodes without innerHTML.
 
 const TYPE = { DECISION: "決策", PROPOSAL: "提案", RULE: "規則", FACT: "事實", GAP: "資料缺口", HYPOTHESIS: "假設" };
 const TYPES = Object.keys(TYPE);
@@ -201,6 +204,8 @@ function markNav() {
   const { path, params } = parseRoute();
   let key = null;
   if (path === "/") key = "home";
+  else if (path === "/sources" || path.startsWith("/sources/")) key = "sources";
+  else if (path.startsWith("/reviews")) key = "reviews";
   else if (path === "/changes") key = "changes";
   else if (path === "/browse" && !params.get("q") && !params.get("theme")) {
     const type = params.get("type") || "DECISION";
@@ -234,7 +239,10 @@ async function loadShell() {
   const origin = s.demo ? "內建合成資料" : `本機檔案 ${s.name}（${s.format}）`;
   const search = s.semantic ? "可切換關鍵字搜尋與本機 E5 語意排序"
     : s.fallback ? "E5 或相容向量無法使用，已改用關鍵字搜尋" : "關鍵字搜尋";
-  $("#source").textContent = `${origin} · 唯讀 · ${search}`;
+  $("#import-link").hidden = !s.imports;
+  $('[data-nav="reviews"]').hidden = !s.review;
+  const access = [s.imports && "可匯入草稿", s.review && "可審核草稿"].filter(Boolean).join("、");
+  $("#source").textContent = `${origin} · ${access || "唯讀"} · ${search}`;
   const t = shell.totals;
   for (const [key, value] of Object.entries({ decisions: t.decisions, proposals: t.proposals, history: t.history })) {
     const el = document.querySelector(`[data-count="${key}"]`);
@@ -560,6 +568,37 @@ function callout(m, history) {
         : "。"));
 }
 
+async function sourcesPage(id) {
+  const seq = renderSeq;
+  const data = await api(id ? "/api/sources/" + id : "/api/sources");
+  if (seq !== renderSeq) return;
+  if (!id) {
+    title("來源");
+    fill(sourceIndex(h, data.sources));
+    return;
+  }
+  const s = data.source;
+  title(sourceName(s));
+  const groups = [
+    ["現行決策", m => m.state === "current" && m.type === "DECISION"],
+    ["尚未核准的提案", m => m.state === "current" && m.type === "PROPOSAL"],
+    ["其他現行記憶", m => m.state === "current" && !["DECISION", "PROPOSAL"].includes(m.type)],
+    ["歷史版本與尚未生效的記憶", m => m.state !== "current"],
+  ];
+  fill(h("nav", { class: "crumbs" }, h("a", { href: "#/sources", text: "所有來源" }), " / #" + s.id),
+    h("header", { class: "source-head" },
+      h("h1", { tabindex: "-1", text: sourceName(s) }),
+      h("p", { class: "lede", text: description(s.metadata) || "未填來源資訊，無法確認討論或發布日期。" }),
+      h("p", { class: "fine", text: "收錄日期 " + day(s.recorded_at) + (s.reference ? " · " + s.reference : "") }),
+      originalLink(h, s.metadata) || h("p", { class: "fine", text: "沒有原文連結。" }),
+      localOriginal(h, s.sha256)),
+    groups.map(([label, matches]) => {
+      const rows = data.items.filter(matches);
+      return rows.length ? h("section", { class: "source-group" },
+        h("h2", { text: label + "（" + rows.length + "）" }), memoryList(rows, [])) : null;
+    }));
+}
+
 function excerptSection(ex) {
   const items = [];
   if (ex.status === "no_source") {
@@ -567,10 +606,18 @@ function excerptSection(ex) {
       "這筆記憶沒有對應的原始紀錄，無法查證。"));
   } else {
     for (const e of ex.excerpts) {
+      if (e.raw_log_id != null && e.kind !== "unavailable") {
+        const name = sourceName({ id: e.raw_log_id, ...e });
+        items.push(h("div", { class: "citation" },
+          h("a", { href: "#/sources/" + e.raw_log_id, text: name + " ›" }),
+          h("small", { text: description(e.metadata) || "未填來源資訊" }),
+          originalLink(h, e.metadata),
+          h("a", { class: "related-source", href: "#/sources/" + e.raw_log_id, text: "查看同一來源的記憶與核對原文" })));
+      }
       if (e.kind === "verbatim") {
         items.push(h("figure", { class: "quote" },
           h("blockquote", { text: `「${e.text}」` }),
-          h("figcaption", { text: `來源紀錄 #${e.raw_log_id} · 片段 #${e.episode_id} · ${day(e.occurred_at)}` })));
+          h("figcaption", { text: `來源紀錄 #${e.raw_log_id} · 片段 #${e.episode_id} · 收錄於 ${day(e.recorded_at)}` })));
       } else if (e.kind === "whole_record") {
         items.push(h("div", { class: "source-state" }, h("strong", { text: "尚無可引用的摘錄" }),
           `片段 #${e.episode_id} 包含來源紀錄 #${e.raw_log_id} 的全文，因此不顯示。`));
@@ -681,8 +728,19 @@ async function render() {
   try {
     let page;
     let match;
-    if (path === "/") page = homePage;
+    if (path === "/import" && shell?.source.imports) {
+      title("匯入草稿");
+      page = () => fill(importPage(shell.themes, h, shell.source.review));
+    } else if (shell?.source.review && (match = path.match(/^\/reviews(?:\/([1-9]\d{0,14}))?$/))) {
+      title("待審草稿");
+      page = async () => {
+        const view = await reviewPage(Number(match[1]), shell, h, TYPE, loadShell);
+        if (seq === renderSeq) fill(view);
+      };
+    } else if (path === "/") page = homePage;
     else if (path === "/browse") page = browsePage;
+    else if (path === "/sources") page = () => sourcesPage();
+    else if ((match = path.match(/^\/sources\/(\d{1,18})$/))) page = () => sourcesPage(match[1]);
     else if (path === "/changes") page = changesPage;
     else if ((match = path.match(/^\/themes\/(\d{1,18})$/))) page = () => themePage(match[1]);
     else if ((match = path.match(/^\/memories\/(\d{1,18})$/))) page = () => memoryPage(match[1]);

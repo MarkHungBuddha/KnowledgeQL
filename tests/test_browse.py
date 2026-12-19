@@ -117,6 +117,20 @@ class PreviewTests(HttpClient, unittest.TestCase):
         self.api("/api/search?type=ALL", 400)
         self.api("/api/search?q=a&q=b", 400)
 
+    def test_source_navigation_without_raw_text(self):
+        index = self.api("/api/sources")
+        self.assertEqual(len(index["sources"]), 29)
+        self.assertNotIn("出席：", str(index))
+        details = self.api("/api/sources/2")
+        self.assertNotIn("遷移腳本", str(details))
+        self.assertEqual([m["id"] for m in details["items"]], [2, 3, 4])
+        info = self.api("/api/memories/29/excerpt")["excerpts"][0]
+        self.assertEqual(info["metadata"]["title"], "介面討論")
+        self.assertEqual(info["metadata"]["date"], "2026-04-08")
+        self.api("/api/sources/0", 404)
+        self.api("/api/sources/9/raw", 404)
+        self.api("/api/sources/abc", 400)
+
     def test_api_answers_acceptance_questions(self):
         current = self.api("/api/search?type=DECISION&status=CURRENT&q=" + quote("資料庫"))
         self.assertIn(2, [i["id"] for i in current["items"]])

@@ -112,6 +112,8 @@ RULE_FILE = dict(exists=True, dir_okay=False, readable=True)
 @app.command("import")
 def import_file(ctx: typer.Context, file: Path, llm: str = typer.Option(...),
                 group: int = 1, port: int = 8080,
+                source_type: str = "", source_title: str = "", source_date: str = "",
+                source_author: str = "", source_url: str = "", source_location: str = "",
                 confirm: str | None = typer.Option(
                     None, "--confirm", help="Digest from the preview. Without it nothing is sent."),
                 codes: Path | None = typer.Option(
@@ -123,14 +125,25 @@ def import_file(ctx: typer.Context, file: Path, llm: str = typer.Option(...),
     """Preview a masked UTF-8 document, then stage it with --confirm. No memory is published."""
     def run():
         rules = redact.Rules.from_files(codes, masks, domains)
+        metadata = dict(kind=source_type, title=source_title, date=source_date,
+                        author=source_author, url=source_url, location=source_location)
         if confirm is None:
-            result = write.preview(ctx.obj.path, file, group, llm, port, rules)
+            result = write.preview(ctx.obj.path, file, group, llm, port, rules, metadata=metadata)
             typer.echo(f"Nothing was sent. Masked: {result['masked'] or 'none'}. "
                        f"Would send {len(result['candidates'])} existing memories to "
                        f"{result['destination']['url']}.", err=True)
             return result
-        return write.stage(ctx.obj.path, file, group, llm, port, confirm, rules)
+        return write.stage(ctx.obj.path, file, group, llm, port, confirm, rules, metadata=metadata)
     emit(run)
+
+
+@app.command()
+def sources(ctx: typer.Context, source_id: int | None = typer.Argument(None)):
+    """List linked sources or show memories citing one source, without raw text."""
+    if source_id is None:
+        emit(ctx.obj.list_sources)
+    else:
+        emit(ctx.obj.get_source, source_id)
 
 
 @app.command()
@@ -204,11 +217,18 @@ def serve(ctx: typer.Context,
 
 @app.command()
 def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="Open the built-in synthetic sample."),
+           review: bool = typer.Option(False, "--review", help="Allow reading and deciding pending drafts."),
+           llm: str | None = typer.Option(None, "--llm", help="Enable draft imports with this local model."),
+           llm_port: int = typer.Option(8080, "--llm-port", min=1, max=65535),
+           codes: Path | None = typer.Option(None, "--codes", **RULE_FILE),
+           masks: Path | None = typer.Option(None, "--masks", **RULE_FILE),
+           domains: Path | None = typer.Option(None, "--domains", **RULE_FILE),
            port: int = typer.Option(0, min=0, max=65535, help="Local port; 0 picks a free one."),
            open_browser: bool = typer.Option(True, "--open/--no-open",
                                              help="Open the page in the default browser.")):
     """Browse a local database (--db FILE browse) or the built-in sample (browse --demo)."""
     from .browse import open_browser_server
+    from .web_import import Imports
 
     db, model = ctx.obj
     if demo:
@@ -218,9 +238,17 @@ def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="
     elif not db.is_file():
         raise typer.BadParameter("Database file does not exist", param_hint="--db")
     try:
-        with open_browser_server(db, model, port) as server:
+        if llm is None and (codes or masks or domains):
+            raise ValueError("Import rules require --llm")
+        imports = None
+        if llm is not None:
+            imports = Imports(llm, llm_port, redact.Rules.from_files(codes, masks, domains))
+        with open_browser_server(db, model, port, imports=imports, review=review) as server:
             source = "synthetic sample" if demo else db.name
-            typer.echo(f"KnowledgeQL ({source}, read-only, this computer only)")
+            access = "draft imports enabled" if imports else "read-only"
+            if review:
+                access = "draft review enabled" + (" with imports" if imports else "")
+            typer.echo(f"KnowledgeQL ({source}, {access}, this computer only)")
             typer.echo(f"Open: {server.url}")
             typer.echo("Press Ctrl+C to stop." + (" The sample is deleted on exit." if demo else ""))
             if open_browser:

@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import time
 
+from . import sources
 from .embedding import Encoder, vector
 from .reader import _execute, kept, source_fields
 from .transpiler import Plan
@@ -283,6 +284,7 @@ def get_excerpt(path: Path, memory_id: int) -> dict:
             "kept": kept(row["raw_log_id"] if row["has_log"] else None, row["log"],
                          1 if kind == "verbatim" else 0),
             "reference": row["reference"],
+            "metadata": sources.read(row["details"]),
             # Only a verbatim quote is offered as cited text. Other labels stay separate.
             "text": quote if kind == "verbatim" else None,
             "label": quote if kind == "not_verbatim" and quote.strip() else None,
@@ -297,6 +299,44 @@ def get_excerpt(path: Path, memory_id: int) -> dict:
     else:
         status = "no_excerpt"
     return {"memory_id": memory_id, "found": True, "status": status, "excerpts": excerpts}
+
+
+def _linked_sources(path, source_id=None):
+    # Only sources cited by a memory are visible. Never select raw or episode text.
+    params = {} if source_id is None else {"id": source_id}
+    condition = "" if source_id is None else "WHERE r.id = :id"
+    rows = _rows(path, f"""
+        SELECT r.id, r.recorded_at, {source_fields(path)},
+               count(DISTINCT m.id) AS memory_count
+        FROM raw_logs r JOIN episodes e ON e.raw_log_id = r.id
+        JOIN memory_episode_links l ON l.episode_id = e.id
+        JOIN memories m ON m.id = l.memory_id
+        {condition} GROUP BY r.id ORDER BY r.recorded_at DESC, r.id DESC
+    """, params)
+    for row in rows:
+        row.pop("verbatim")
+        if source_id is None:
+            row.pop("sha256")
+        row["metadata"] = sources.read(row.pop("details"))
+    return rows
+
+
+def list_sources(path: Path) -> dict:
+    return {"sources": _linked_sources(path)}
+
+
+def get_source(path: Path, source_id: int) -> dict:
+    _id(source_id, "source_id")
+    rows = _linked_sources(path, source_id)
+    if not rows:
+        return {"source_id": source_id, "found": False}
+    now = int(time.time())
+    linked = _rows(path, f"""{_ITEM} WHERE m.id IN (
+        SELECT l.memory_id FROM memory_episode_links l
+        JOIN episodes e ON e.id = l.episode_id WHERE e.raw_log_id = :id
+    ) ORDER BY is_current DESC, {_TYPE_ORDER}, m.valid_from DESC, m.id DESC""",
+                   {"id": source_id, "now": now})
+    return {"found": True, "source": rows[0], "items": [_item(r, now) for r in linked]}
 
 
 def list_themes(path: Path) -> dict:

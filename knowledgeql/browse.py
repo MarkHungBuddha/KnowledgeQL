@@ -1,7 +1,7 @@
-"""Local read-only web preview.
+"""Local browser with opt-in imports and draft review.
 
 One Python process serves the static page and a small JSON API backed by the fixed
-queries in catalog.py. It listens on 127.0.0.1 only, accepts GET and HEAD, checks the
+queries in catalog.py. It listens on 127.0.0.1 only, checks the
 Host header against DNS rebinding, and requires a per-launch session token that the
 terminal prints. There is no endpoint for SQL, file paths or raw logs.
 """
@@ -19,14 +19,18 @@ import sqlite3
 import tempfile
 from urllib.parse import parse_qs, urlsplit
 
-from . import upgrade
+from . import upgrade, write
 from .embedding import LocalE5
 from .service import KnowledgeQL
+from .sources import InvalidSource
+from .web_import import ExpiredPreview, Imports
 from .write import create_preview_database
 
 WEB = Path(__file__).with_name("web")
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
+    "/static/sources.js": ("sources.js", "text/javascript; charset=utf-8"),
+    "/static/import.js": ("import.js", "text/javascript; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/app.css": ("app.css", "text/css; charset=utf-8"),
     "/static/favicon.svg": ("favicon.svg", "image/svg+xml"),
@@ -85,6 +89,10 @@ def route(service: KnowledgeQL, path: str, params: dict, source: dict) -> dict:
     match parts[1:]:
         case ["overview"]:
             return service.overview() | {"source": source}
+        case ["sources"]:
+            return service.list_sources()
+        case ["sources", key]:
+            return _found(service.get_source(_int(key, "source ID")))
         case ["themes"]:
             return service.list_themes()
         case ["themes", key]:
@@ -114,6 +122,7 @@ def route(service: KnowledgeQL, path: str, params: dict, source: dict) -> dict:
 
 class PreviewServer(ThreadingHTTPServer):
     daemon_threads = True
+    imports: Imports | None = None
 
     def __init__(self, service: KnowledgeQL, port: int, source: dict):
         self.source = source
@@ -146,6 +155,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", csp)
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-DNS-Prefetch-Control", "off")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -220,10 +230,91 @@ class Handler(BaseHTTPRequestHandler):
         except sqlite3.Error:
             return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Database error"})
 
-    def _refuse(self):
-        self._error(HTTPStatus.METHOD_NOT_ALLOWED, "Read-only preview")
+    def do_POST(self):
+        # Close even on early rejection, before any unread bytes can be parsed as a request.
+        self.close_connection = True
+        imports = self.server.imports
+        review = self.server.source.get("review") and self.path in {
+            "/api/review/list", "/api/review/detail", "/api/review/approve", "/api/review/reject"}
+        if not review and (imports is None or self.path not in {
+                "/api/import/preview", "/api/import/confirm", "/api/import/cancel"}):
+            return self._refuse()
+        host = self.headers.get("Host")
+        if (not self._host_ok() or len(self.headers.get_all("Host")) != 1
+                or self.headers.get_all("Origin") != [f"http://{host}"]
+                or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+                or self.headers.get_all("X-KnowledgeQL") != ["review" if review else "import"] or not self._session_ok()):
+            return self._json(HTTPStatus.FORBIDDEN, {"error": "Session or origin refused"})
+        if (self.headers.get_content_type() != "application/json"
+                or "Transfer-Encoding" in self.headers or "Content-Encoding" in self.headers):
+            return self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "Expected JSON"})
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or not INT.fullmatch(lengths[0]) or int(lengths[0]) > 160 * 1024:
+            return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Invalid length"})
+        try:
+            self.connection.settimeout(15)
+            data = self.rfile.read(int(lengths[0]))
+            if len(data) != int(lengths[0]):
+                raise ValueError
+            body = json.loads(data.decode("utf8"))
+            action = self.path.split("/")[-1]
+            if review:
+                result = review_request(self.server.service, action, body)
+            else:
+                result = imports.run(self.server.service.path, action, body)
+        except write.QuoteMismatch:
+            return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Quote mismatch"})
+        except write.StaleReview:
+            return self._json(HTTPStatus.CONFLICT, {"error": "Stale review"})
+        except InvalidSource:
+            return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Invalid source details"})
+        except ExpiredPreview:
+            return self._json(HTTPStatus.CONFLICT, {"error": "Preview expired"})
+        except (ValueError, RecursionError, OSError, sqlite3.Error):
+            # Never echo input, model output, filesystem paths or exception details.
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": "Review failed" if review else "Import failed"})
+        return self._json(HTTPStatus.OK, result)
 
-    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
+    def _refuse(self):
+        self.close_connection = True
+        self._error(HTTPStatus.METHOD_NOT_ALLOWED, "Method not allowed")
+
+    do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
+
+
+def review_request(service, action, body):
+    """Only pending, masked drafts are visible. Never return raw logs or file references."""
+    if action == "list" and body == {}:
+        with write._connect(service.path) as db:
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='memory_reviews'").fetchone():
+                return {"pending": []}
+            rows = db.execute("""
+                SELECT id, json_extract(payload, '$.metadata.title') AS title,
+                       json_extract(payload, '$.group_id') AS group_id,
+                       json_extract(payload, '$.recorded_at') AS recorded_at
+                FROM memory_reviews WHERE state='PENDING' ORDER BY id DESC
+            """)
+            return {"pending": [dict(row) for row in rows]}
+    if not isinstance(body, dict):
+        raise ValueError
+    key = body.get("id")
+    if type(key) is not int or not 0 < key < 2**63:
+        raise ValueError
+    if action == "detail" and set(body) == {"id"}:
+        draft = write.review(service.path, key)
+        if draft["state"] != "PENDING":
+            raise ValueError
+        fields = ("id", "digest", "group_id", "source", "recorded_at", "changes", "metadata")
+        return {name: draft.get(name) for name in fields}
+    digest = body.get("digest")
+    if (set(body) != {"id", "digest"} or not isinstance(digest, str)
+            or not re.fullmatch("[0-9a-f]{64}", digest)):
+        raise ValueError
+    if action == "approve":
+        return write.approve(service.path, key, digest, service.encoder)
+    if action == "reject":
+        return write.reject(service.path, key, digest=digest)
+    raise ValueError
 
 
 def missing_assets() -> list[str]:
@@ -231,9 +322,12 @@ def missing_assets() -> list[str]:
 
 
 @contextmanager
-def open_browser_server(path: Path | None, model: Path | None, port: int):
+def open_browser_server(path: Path | None, model: Path | None, port: int, *,
+                        imports: Imports | None = None, review: bool = False):
     """Only CLI arguments select the database and optional local encoder."""
     if path is None:
+        if imports or review:
+            raise ValueError("The built-in sample is read-only")
         with DemoPreview(port) as demo:
             yield demo.server
         return
@@ -241,15 +335,22 @@ def open_browser_server(path: Path | None, model: Path | None, port: int):
     info = upgrade.check(path)
     if info["format"] not in {"v0.1", "v0.2"} or info["problems"]:
         raise ValueError("Unsupported or damaged KnowledgeQL database")
+    if (imports or review) and not info["writable"]:
+        raise ValueError(upgrade.READ_ONLY)
     encoder = None
     if (model is not None and info["dimensions"] == LocalE5.dimensions
-            and info["counts"]["vectors"]):
+            and (review or info["counts"]["vectors"])):
         with suppress(Exception):  # Missing optional dependencies or unusable model files.
             encoder = LocalE5(model)
     source = {"demo": False, "name": path.name, "format": info["format"],
               "retention": info.get("retention", "full"), "semantic": encoder is not None,
               "fallback": model is not None and encoder is None}
+    if review:
+        source["review"] = True
     with PreviewServer(KnowledgeQL(path, encoder), port, source) as server:
+        if imports:
+            server.imports = imports
+            source["imports"] = True
         yield server
 
 

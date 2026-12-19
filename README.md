@@ -54,7 +54,7 @@ The page lists current decisions by theme, proposals, other memory types, earlie
 | --- | --- |
 | Network | Listens on 127.0.0.1 only and rejects other `Host` headers |
 | Session | Requires the token printed at launch, kept in an HttpOnly, SameSite=Strict cookie for that port |
-| Requests | GET and HEAD only, with a strict Content-Security-Policy. No endpoint accepts SQL or file paths |
+| Requests | GET and HEAD by default. Imports and draft review each require explicit opt-in and same-origin POST. No endpoint accepts SQL or file paths |
 | Sources | Returns only the quote linked to a memory, never the whole raw log. A source label that is not a verbatim part of its record, such as `Revision` in the v0.1 sample, is shown as "no citable excerpt" |
 
 **To open your own database**, replace `project.db` with a trusted local file. Choose one command. Put both `--db` and `--model` before `browse`.
@@ -68,7 +68,7 @@ The first command needs no model. If `KNOWLEDGEQL_E5_DIR` is set, the browser al
 
 - Keyword search is the default. Try 備份 or 登入 in the Chinese sample. One- and two-character queries always use literal matching.
 - Semantic search filters by status, type and theme before ranking by cosine similarity. The page shows up to 100 results. Even unrelated items can appear, so check the status and excerpt. The page reports a fallback to keywords if E5 fails, dimensions differ or a filtered memory lacks a vector.
-- The page identifies the file by name and format. It opens read-only and stays on disk after shutdown. `--demo` always opens the built-in sample. Even with v0.1 and `full`, the browser uses only `get_excerpt` for sources and withholds episodes containing the entire stored record. Old files and backups still contain plaintext. Imports remain CLI-only.
+- The page identifies the file by name and format. It opens read-only by default and stays on disk after shutdown. `--demo` always opens the built-in sample. Even with v0.1 and `full`, the browser uses only `get_excerpt` for sources and withholds episodes containing the entire stored record. Old files and backups still contain plaintext. See [Browser imports](#browser-imports) to enable draft creation.
 
 The page uses fixed-parameter queries that Python callers can use too. Each method returns JSON-ready dictionaries and takes no SQL.
 
@@ -78,7 +78,8 @@ The page uses fixed-parameter queries that Python callers can use too. Each meth
 | `search_memories(query, theme_id, memory_type, status)` | `status` is `CURRENT`, `HISTORY` or `ANY`; `memory_type` is a type or `ANY`. Includes per-type and per-status counts. Pass `semantic=True` to use a configured encoder. `mode` reports the actual search method |
 | `get_memory(id)` | One memory with its state and current neighbours in the same theme |
 | `get_history(id)` | Every version linked through `supersedes_id`, oldest first, and the current one |
-| `get_excerpt(id)` | Linked quotes and source IDs. `status` is `available`, `no_excerpt`, `no_source` or `unavailable` |
+| `get_excerpt(id)` | Linked quotes, source IDs and metadata. `status` is `available`, `no_excerpt`, `no_source` or `unavailable` |
+| `list_sources()`, `get_source(id)` | Cited sources and the memories citing a source, including version status. Neither returns raw text |
 | `list_themes()`, `get_theme(id)`, `recent_changes(limit)`, `overview()` | Theme counts and relations, additions and replacements, and a home-page summary |
 
 Keywords of three or more characters use the FTS5 trigram index. One- and two-character keywords, common in Chinese, use a literal substring match. Every keyword must appear. The [MCP server](#mcp-server) exposes `search_current`, `get_memory`, `get_history` and `get_excerpt` with the same results.
@@ -99,13 +100,51 @@ The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `pyt
 
 ## Import and review memories
 
-Only the local CLI writes to the database. All MCP tools are read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. After you confirm a preview, KnowledgeQL sends the masked source and **all currently valid memories in the selected group**, also masked, to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+Both the browser and CLI can stage drafts. Enable browser approval and rejection with `--review`, or use the CLI. MCP remains read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. After you confirm a preview, KnowledgeQL sends the masked source and **current memories in the selected group, excluding unconfirmed legacy entries**, also masked, to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
 
 For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
 
 ```sh
 llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
 ```
+
+### Browser imports
+
+Use an existing v0.2 database or create a new one with `knowledgeql --db team.db init --theme Storage`. Enable imports at launch with a local chat model name.
+
+```sh
+knowledgeql --db team.db --model .venv/e5 browse --llm qwen --llm-port 8080 --review
+```
+
+1. Choose 匯入, select a theme and paste text or select a UTF-8 file (64 KiB including any BOM). Add literal strings to mask, one per line.
+2. Choose 預覽遮蔽結果. The browser sends the source to the local KnowledgeQL process for in-memory masking using the CLI rules. This step makes no model request or database write. Inspect the masked text, candidates, destination and retention policy. Expand the counts for line numbers and lengths. Return to edit (返回修改) or cancel (取消匯入) if needed.
+3. Choose 確認送出並建立草稿. The browser resubmits the same bytes with a single-use receipt valid for ten minutes. KnowledgeQL checks the preview again before calling the model. Changes to the input or candidates invalidate confirmation. Only validated output produces a pending draft, which holds the full masked text until review.
+4. Open 核對草稿與原文 or select 待審草稿 in the sidebar. Check the masked source, exact quotes, types and proposed changes. Choose 核准整批 to approve or 退回整批 to reject, then confirm. Approving a proposal records it as a proposal. Either decision clears the draft body. Alternatively run `knowledgeql --db team.db review 1` with the displayed ID. If the connection drops after confirmation, list pending drafts with `knowledgeql --db team.db review` before retrying.
+
+The launch URL with `--review` grants access to **all pending masked drafts** in that database, including CLI drafts. Use `--llm` alone for import only. Review works without a chat server. Adding or replacing memories requires the matching local E5 directory via `--model`. The server checks the reviewed digest for both actions and rechecks the group on approval. Reject and reimport stale drafts. If a model adds a final period (`.` or `。`), the importer removes it from the quote only when the remaining text uniquely matches a complete source line. Other mismatches block staging.
+
+The browser sends neither a filename nor a path. Sources use the name `web-import.txt` and the SHA-256 of the submitted bytes. Optional `--codes`, `--masks` and `--domains` files are loaded at startup. Restart to reload changes. Manual masks and `--masks` share a limit of 50 entries of 200 characters each. Use `--llm-port` for the model and `--port` for the web page. Preview works with the model stopped. Keep the launch URL private because it grants access to enabled features on this computer. Demo mode and v0.1 files stay read-only.
+
+### Sources and original documents
+
+During import, optionally specify a title, type, discussion or publication date (`YYYY-MM-DD`), team or author, original URL and location (a page, section or timestamp). The source date is separate from ingestion and effective dates. Masking applies to titles, authors and locations. Check the metadata in the preview, especially identifiers in URLs. Metadata is excluded from model requests. Anything pasted into the body follows normal masking rules.
+
+- **From a decision**, select the source name under its excerpt. If an HTTPS link is available, open it in a new tab with your existing permissions.
+- **From a source**, search 來源 by title, date, team or issue key. Each source groups current decisions, pending proposals, other memories and previous or scheduled versions. One memory can cite multiple sources. Each approved batch is a separate source.
+- **For local text**, choose the original UTF-8 file (up to 64 KiB) on the source page. When a SHA-256 is available the browser checks the bytes locally before showing the unmasked file. No upload occurs. Changes to line endings or BOM matter. Pasted text is hashed as submitted in UTF-8. Missing legacy metadata is never inferred from raw logs.
+- **For collaboration tools**, paste a [Slack message permalink](https://docs.slack.dev/reference/methods/chat.getPermalink/) or [Jira or Confluence link](https://support.atlassian.com/migration/docs/supported-products-and-types-of-links). Common channel and message IDs, issue keys, spaces and page IDs are recognized offline. For other formats, choose the type and enter a location. No workspace sync or automatic fetch occurs. Use an HTTPS permalink without credentials, internal hosts, IP addresses, secrets or unnecessary query parameters. The browser service strips `atlOrigin`.
+
+The following commands preview an import, list cited sources and show one source. Repeat the first command with the same options plus `--confirm` and the digest to stage. Replace 9 with an actual source ID.
+
+```sh
+knowledgeql --db team.db import meeting.txt --llm qwen --source-type meeting --source-title "Storage review" --source-date 2026-04-08 --source-author "Platform" --source-location "Item 2"
+knowledgeql --db team.db sources
+knowledgeql --db team.db sources 9
+```
+
+Use `--source-url` for the original link. Types for `--source-type` are `meeting`, `chat`, `announcement`, `document`, `slack`, `jira`, `confluence` and `other`. Rejection clears draft metadata. Approval stores it under either retention policy, visible to readers including linked URLs. Existing format 2 files gain the optional `source_metadata` table when a draft with metadata is first approved.
+
+### CLI import and review
 
 From the repository root, use fresh paths for both files. The new database has group 1 and a 384-dimensional index. Existing KnowledgeQL databases get a review table on first successful import. Use an existing group and a compatible encoder.
 

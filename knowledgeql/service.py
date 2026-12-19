@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 
 from . import catalog
+from .sources import read as read_metadata
 from .embedding import Encoder
 from .reader import _execute, kept, read_connection, source_fields
 from .transpiler import Plan, TABLES, compile_query, transpile
@@ -84,6 +85,7 @@ class KnowledgeQL:
         sources = [dict(zip(columns, row, strict=True)) for row in rows if row[0] is not None]
         for source in sources:
             # raw_log is None when only an excerpt or a reference was kept.
+            source["metadata"] = read_metadata(source.pop("details"))
             source["kept"] = kept(source["raw_log_id"], source["raw_log"], source.pop("verbatim"))
         return {"memory_id": memory_id, "found": bool(rows), "sources": sources}
 
@@ -116,6 +118,12 @@ class KnowledgeQL:
     def get_excerpt(self, memory_id: int) -> dict:
         """Return only the quotes linked to this memory and their source IDs."""
         return catalog.get_excerpt(self.path, memory_id)
+
+    def list_sources(self) -> dict:
+        return catalog.list_sources(self.path)
+
+    def get_source(self, source_id: int) -> dict:
+        return catalog.get_source(self.path, source_id)
 
     def list_themes(self) -> dict:
         return catalog.list_themes(self.path)

@@ -26,6 +26,8 @@
       <a href="#/browse?type=PROPOSAL&amp;status=CURRENT" data-nav="proposals"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="3 2.6"/></svg>提案<span class="count" data-count="proposals"></span></a>
       <a href="#/browse?type=ANY&amp;status=CURRENT" data-nav="all"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h9"/></svg>所有現行記憶</a>
       <a href="#/browse?type=ANY&amp;status=HISTORY" data-nav="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 5v4h4"/><path d="M12 8v4l3 2"/></svg>歷史版本<span class="count" data-count="history"></span></a>
+      <a href="#/sources" data-nav="sources"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l5 5v13H6zM14 3v6h5M9 13h7M9 17h5"/></svg>來源</a>
+      <a href="#/reviews" data-nav="reviews" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM9 9h6M9 14l2 2 4-4"/></svg>待審草稿</a>
       <a href="#/changes" data-nav="changes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17l5-5 3 3 7-7"/><path d="M15 8h4v4"/></svg>最近變更</a>
     </nav>
     <div class="nav-section">
@@ -33,7 +35,7 @@
       <nav class="nav themes" id="theme-nav" aria-labelledby="themes-heading"></nav>
     </div>
     <div class="sidebar-foot">
-      <span class="dot-muted" aria-hidden="true"></span>唯讀・只在這台電腦
+      <span class="dot-muted" aria-hidden="true"></span>只在這台電腦
     </div>
   </aside>
   <div class="backdrop" id="backdrop" hidden></div>
@@ -52,6 +54,7 @@
         <option value="keyword">關鍵字</option>
         <option value="semantic">語意排序</option>
       </select>
+      <a href="#/import" id="import-link" hidden>匯入</a>
     </header>
     <div id="source" class="source-info"></div>
     <main id="main" tabindex="-1"></main>

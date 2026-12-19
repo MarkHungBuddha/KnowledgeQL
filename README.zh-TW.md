@@ -54,7 +54,7 @@ knowledgeql browse --demo
 | --- | --- |
 | 網路 | 只監聽 127.0.0.1，拒絕其他 `Host` 標頭 |
 | 工作階段 | 需要啟動時印出的存取碼，存成該連接埠專用的 HttpOnly、SameSite=Strict Cookie |
-| 請求 | 只接受 GET 和 HEAD，並設定嚴格的 Content-Security-Policy。沒有任何端點接受 SQL 或檔案路徑 |
+| 請求 | 預設只接受 GET 和 HEAD。匯入和審核須分別啟用，兩者都只接受同源 POST。沒有任何端點接受 SQL 或檔案路徑 |
 | 來源 | 只回傳與記憶連結的那句引文，不回傳整份原始紀錄。若來源片段不是原文的逐字內容（例如 v0.1 範例的 `Revision`），畫面會標示「尚無可引用的摘錄」 |
 
 **開啟自己的資料庫**時，請把 `project.db` 換成可信任的本機檔案。以下兩種啟動方式擇一，`--db` 和 `--model` 都放在 `browse` 前面。
@@ -68,7 +68,7 @@ knowledgeql --db project.db --model .venv/e5 browse
 
 - 預設用關鍵字搜尋。輸入「備份」或「登入」就能查到繁中範例的現行決策。即使選了語意排序，一、兩個字仍逐字比對。
 - 語意排序先篩選狀態、類型與主題，再依餘弦相似度排列，最多列出前 100 筆。搜尋結果可能與問題無關，請點開核對狀態和摘錄。模型無法使用、向量維度不符或篩選後有項目缺少向量時，畫面會說明已改用關鍵字搜尋。
-- 網頁會顯示檔名與格式，只能讀取，關閉時會保留原檔。`--demo` 一律開啟內建範例。v0.1 和 `full` 檔案也只透過 `get_excerpt` 提供摘錄，片段包含整份原文時不顯示。舊檔與備份仍有明文。網頁尚未開放匯入。
+- 網頁會顯示檔名與格式，預設唯讀，關閉時會保留原檔。`--demo` 一律開啟內建範例。v0.1 和 `full` 檔案也只透過 `get_excerpt` 提供摘錄，片段包含整份原文時不顯示。舊檔與備份仍有明文。要匯入草稿，請見[網頁匯入](#網頁匯入)。
 
 網頁背後是固定參數的查詢，Python 也能直接呼叫。每個方法都回傳可轉成 JSON 的字典，不接受 SQL。
 
@@ -78,7 +78,8 @@ knowledgeql --db project.db --model .venv/e5 browse
 | `search_memories(query, theme_id, memory_type, status)` | `status` 可為 `CURRENT`、`HISTORY` 或 `ANY`，`memory_type` 可指定類型或 `ANY`。另附各類型和各狀態的筆數。可加 `semantic=True` 使用已設定的編碼器，`mode` 回報實際搜尋方式 |
 | `get_memory(id)` | 單筆記憶、狀態，以及同主題的其他現行記憶 |
 | `get_history(id)` | 沿 `supersedes_id` 連起來的所有版本，由舊到新排列，並指出現行版本 |
-| `get_excerpt(id)` | 連結的引文和來源編號。`status` 為 `available`、`no_excerpt`、`no_source` 或 `unavailable` |
+| `get_excerpt(id)` | 連結的引文、來源編號和來源資訊。`status` 為 `available`、`no_excerpt`、`no_source` 或 `unavailable` |
+| `list_sources()`、`get_source(id)` | 已有記憶引用的來源，以及引用某一來源的記憶和版本狀態。均不回傳原始紀錄全文 |
 | `list_themes()`、`get_theme(id)`、`recent_changes(limit)`、`overview()` | 主題筆數與關聯、新增和取代紀錄，以及首頁摘要 |
 
 三個字以上的關鍵字使用 FTS5 trigram 索引，一、兩個字的關鍵字（中文很常見）改用字面比對。多個關鍵字都要出現才算符合。[MCP 伺服器](#mcp-伺服器)也提供 `search_current`、`get_memory`、`get_history` 和 `get_excerpt`，結果和網頁相同。
@@ -99,13 +100,54 @@ knowledgeql --db sample.db evidence 2
 
 ## 匯入與審核記憶
 
-只有本機 CLI 提供寫入指令，MCP 工具全都只能讀取。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。確認預覽後，KnowledgeQL 才會把遮蔽後的原文，以及**所選群組目前有效的全部記憶**（同樣遮蔽過）送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+網頁和 CLI 都能建立待審草稿。加上 `--review` 就能在網頁核准或退回，MCP 工具維持唯讀。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。確認預覽後，KnowledgeQL 才會把遮蔽後的原文，以及**所選群組目前有效、已排除未確認舊資料的記憶**（同樣遮蔽過）送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
 
 若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
 
 ```sh
 llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
 ```
+
+### 網頁匯入
+
+請先準備 v0.2 資料庫。若要從空白資料庫開始，可用新檔名執行 `knowledgeql --db team.db init --theme Storage`。接著啟動網頁並指定本機模型。
+
+```sh
+knowledgeql --db team.db --model .venv/e5 browse --llm qwen --llm-port 8080 --review
+```
+
+1. 點「匯入」，選擇主題，貼上文字或選取 UTF-8 文字檔。來源上限為 64 KiB，包含 BOM。要補遮人名、客戶名稱等文字，請在「另外遮蔽的文字」每行填一項。
+2. 點「預覽遮蔽結果」。瀏覽器把原始內容送到本機 KnowledgeQL，在記憶體中套用與 CLI 相同的規則。此時不呼叫模型，也不寫入資料庫。請核對遮蔽後的原文、既有記憶、目的地和保存政策。展開遮蔽統計可看行號與字數。需要補遮就點「返回修改」，也可取消匯入。
+3. 點「確認送出並建立草稿」，瀏覽器會再送一次相同內容到本機服務。確認碼限用一次，10 分鐘內有效。程式重新檢查預覽，內容或候選有變動就停止。模型回覆通過檢查後才會建立草稿。待審期間會保留遮蔽後的全文。
+4. 點「核對草稿與原文」，或從導覽選單進入「待審草稿」。逐筆核對遮蔽後的原文、摘錄、類型和預計變更，再點「核准整批」或「退回整批」，最後按確認。核准提案只會把它收錄為提案。核准或退回後，系統會清除草稿本文。
+5. 也可以用 `knowledgeql --db team.db review 1` 查閱草稿，將 1 換成畫面顯示的編號。若送出後斷線，先用 `knowledgeql --db team.db review` 查詢待審清單，以免重複匯入。
+
+加上 `--review` 後，持有啟動網址的人能查看和審核這份資料庫的**所有待審草稿**，包括 CLI 建立的草稿和遮蔽後的全文。只想匯入就省略 `--review`。只想審核可省略 `--llm`，不必啟動聊天模型。新增或取代記憶時，請用 `--model` 指定相容的本機 E5 目錄。核准和退回都會核對草稿摘要值。核准時若主題內容已變更，請退回再重新匯入。
+
+模型若在引文末尾多加一個「.」或「。」，系統只在去掉句點後能唯一對回原文完整一行時修正摘錄。其他無法逐字核對的引文會阻止建立草稿。
+
+網頁匯入統一使用檔案參照 `web-import.txt`，並保留來源位元組的 SHA-256。瀏覽器不傳檔名或路徑。啟動時可另外指定 `--codes`、`--masks`、`--domains`，規則檔改動後需重啟。網頁補遮和 `--masks` 合計最多 50 項，每項最多 200 字。`--llm-port` 指定模型的連接埠，`--port` 指定網頁的連接埠。預覽不需要啟動模型。請勿分享啟動網址，取得網址的人可在本機使用已啟用的功能。`--demo` 和 v0.1 舊檔不開放匯入。
+
+### 來源管理與原文追溯
+
+在「匯入」填入來源名稱、類型、討論或發布日期、團隊或發布者、原文連結與位置。各欄都可留白。日期用 `YYYY-MM-DD`，和收錄日期、決策生效日分開記錄。名稱、團隊、位置會套用遮蔽規則。預覽時請檢查來源資訊，尤其是網址中的識別碼。來源欄位不會附在模型請求中，但貼進來源文字的內容仍按一般規則處理。
+
+- **從決策找原文**　打開記憶，在「來源摘錄」點來源名稱可查相關記憶。有 HTTPS 連結時，點「開啟原文」會另開分頁，仍須具備原平台的存取權限。
+- **從討論查結果**　打開「來源」，輸入會議名稱、日期、團隊或議題編號。點開一份來源，分別查看現行決策、尚未核准的提案、其他記憶及歷史版本。範例的 #29 連回 4 月 8 日的「介面討論」，同一場會議還訂了首頁載入時間的規則。一筆記憶可引用多份來源，每次核准的匯入各自保留一筆來源。
+- **核對本機文字檔**　有 SHA-256 時可選取當初的 UTF-8 文字檔（上限 64 KiB）。瀏覽器在本機比對檔案位元組，相符才顯示你選取的未遮蔽原文。檔案不會上傳。換行或 BOM 不同就無法通過。只有貼上文字時，比對的是送出文字的 UTF-8 位元組。舊檔缺少的資料不會從原文猜測。
+- **引用工作平台**　貼上 [Slack 訊息永久連結](https://docs.slack.dev/reference/methods/chat.getPermalink/)或 [Jira 與 Confluence 連結](https://support.atlassian.com/migration/docs/supported-products-and-types-of-links)。程式在本機辨認常見的頻道與訊息編號、Jira 議題編號或 Confluence 空間與頁面編號。其他格式可手選類型並填位置。程式不抓取網頁，也不同步工作區。請使用無須攜帶權杖的 HTTPS 網址，移除多餘的查詢參數。含帳密、內部主機、IP 或疑似敏感字串的連結會遭拒，`atlOrigin` 會自動移除。
+
+CLI 可用以下指令預覽、列出來源或查指定編號。確認時重複第一行的所有參數並加上 `--confirm` 和確認碼。請把範例的 9 換成實際來源編號。
+
+```sh
+knowledgeql --db team.db import meeting.txt --llm qwen --source-type meeting --source-title "Storage review" --source-date 2026-04-08 --source-author "Platform" --source-location "Item 2"
+knowledgeql --db team.db sources
+knowledgeql --db team.db sources 9
+```
+
+`--source-url` 可指定原文連結。`--source-type` 可填 `meeting`、`chat`、`announcement`、`document`、`slack`、`jira`、`confluence` 或 `other`。來源資訊會存入待審草稿，退回即清除。核准後，兩種保存政策都會保留來源資訊，能讀取記憶的人也能看到連結。格式 2 舊檔在第一次核准帶有來源資訊的草稿時才新增 `source_metadata` 表。
+
+### CLI 匯入與審核
 
 在專案根目錄執行以下指令。請確認兩個檔案都尚未建立。新資料庫會建立群組 1 和 384 維索引。既有 KnowledgeQL 資料庫會在首次成功匯入時新增審核表，請指定現有群組和相容的向量模型。
 

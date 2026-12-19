@@ -16,7 +16,7 @@ def authorize(action, first, second, database, source):
     allowed = action in {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE}
     if action == sqlite3.SQLITE_READ:
         # vec0 and FTS5 read their own shadow tables. The AST disallows direct access.
-        allowed = first in TABLES or first.startswith(("memories_vec_", "memories_fts_"))
+        allowed = first == "source_metadata" or first in TABLES or first.startswith(("memories_vec_", "memories_fts_"))
     elif action == sqlite3.SQLITE_FUNCTION:
         allowed = second.lower() in FUNCTIONS
     elif action == sqlite3.SQLITE_PRAGMA:
@@ -46,9 +46,14 @@ def source_fields(path: str | Path) -> str:
     uri = Path(path).resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         names = {row[1] for row in db.execute("PRAGMA table_info(raw_logs)")}
-    if "sha256" in names:
-        return "r.reference AS reference, r.sha256 AS sha256, e.verbatim AS verbatim"
-    return "NULL AS reference, NULL AS sha256, NULL AS verbatim"
+        has_metadata = db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='source_metadata'"
+        ).fetchone()
+    fields = ("r.reference AS reference, r.sha256 AS sha256, e.verbatim AS verbatim"
+              if "sha256" in names else "NULL AS reference, NULL AS sha256, NULL AS verbatim")
+    if has_metadata:
+        return fields + ", (SELECT details FROM source_metadata WHERE raw_log_id=r.id) AS details"
+    return fields + ", NULL AS details"
 
 
 def kept(raw_log_id, raw_log, verbatim) -> str:

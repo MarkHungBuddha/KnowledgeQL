@@ -10,7 +10,7 @@ import sqlite3
 import time
 from unicodedata import normalize
 
-from . import RETENTION, initialize, load_vec
+from . import sources, RETENTION, initialize, load_vec
 from .embedding import Encoder, LocalE5, vector
 from .extraction import Claim, extract
 from .redact import LABELS, Rules, Table
@@ -55,6 +55,7 @@ def create_preview_database(path: Path) -> dict:
     with closing(sqlite3.connect(path)) as db, db:
         initialize(db, 2, "full")
         db.executescript(Path(__file__).with_name("demo.sql").read_text("utf8"))
+        sources.seed_demo(db)
     return {"path": str(path)}
 
 
@@ -100,6 +101,14 @@ def _key(kind, text):
     return kind, " ".join(normalize("NFC", text).split())
 
 
+class QuoteMismatch(ValueError):
+    pass
+
+
+class StaleReview(ValueError):
+    pass
+
+
 def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]:
     active = {m["id"]: m for m in current}
     existing = {}
@@ -109,8 +118,14 @@ def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]
     for claim in claims:
         item = claim.model_dump()
         text = item["content"] = claim.content.strip()
-        if not text or "\x00" in text or not claim.quote.strip() or claim.quote not in source:
-            raise ValueError("Every claim needs text and an exact source quote")
+        quote = claim.quote
+        if quote not in source and quote.endswith((".", "。")):
+            # Only repair a single added period at the end of a complete line.
+            candidate = quote[:-1]
+            if source.splitlines().count(candidate) == 1 and source.count(candidate) == 1:
+                item["quote"] = quote = candidate
+        if not text or "\x00" in text or not quote.strip() or quote not in source:
+            raise QuoteMismatch("Every claim needs text and an exact source quote")
         key = _key(claim.type, text)
         if key[1] in seen:
             raise ValueError("Repeated or inconsistently classified claim within extraction")
@@ -141,10 +156,13 @@ def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]
     return result
 
 
-def _read(file: Path) -> tuple[str, str]:
+def _read(file: Path | bytes) -> tuple[str, str]:
     """Return the text and the SHA-256 of the file's bytes."""
-    with file.open("rb") as stream:
-        data = stream.read(65537)
+    if isinstance(file, bytes):
+        data = file  # Browser input is never resolved as a path or written to a temp file.
+    else:
+        with file.open("rb") as stream:
+            data = stream.read(65537)
     if len(data) > 65536:
         raise ValueError("Source exceeds 64 KiB including any UTF-8 BOM")
     try:
@@ -156,7 +174,7 @@ def _read(file: Path) -> tuple[str, str]:
     return source, hashlib.sha256(data).hexdigest()
 
 
-def _prepare(path, file, group, model, port, rules):
+def _prepare(path, file, group, model, port, rules, metadata):
     """Mask the source and candidates in memory. Nothing is sent or stored here."""
     if not model.strip() or not 1 <= port <= 65535:
         raise ValueError("Expected a local model name and TCP port")
@@ -164,31 +182,36 @@ def _prepare(path, file, group, model, port, rules):
     with _connect(path) as db:
         require_writable(db)  # before anything reaches the model
         current, snapshot = _snapshot(db, group, int(time.time()))
+        retention = db.execute("SELECT policy FROM retention").fetchone()[0]
     table = Table(rules or Rules())
     masked = table.apply(source)
     candidates = [{**m, "content": table.apply(m["content"], f"memory {m['id']}")}
                   for m in current]
+    fields = {} if metadata is None else metadata
+    details = sources.prepare(fields, table)
     preview = dict(
-        group_id=group, snapshot=snapshot, source=masked, masked=table.summary(),
+        metadata=details, group_id=group, snapshot=snapshot, source=masked, masked=table.summary(),
         findings=table.findings, candidates=candidates,
-        source_file=dict(name=file.name, sha256=sha256),
+        retention=retention,
+        source_file=dict(name="web-import.txt" if isinstance(file, bytes) else file.name,
+                         sha256=sha256),
         destination=dict(url=f"http://127.0.0.1:{port}/v1/chat/completions", model=model),
     )
-    return preview, _hash(_json(preview)), table
+    return preview, _hash(_json([preview, {k: v for k, v in fields.items() if v}])), table
 
 
-def preview(path: Path, file: Path, group: int, model: str, port: int,
-            rules: Rules | None = None) -> dict:
+def preview(path: Path, file: Path | bytes, group: int, model: str, port: int,
+            rules: Rules | None = None, *, metadata: dict | None = None) -> dict:
     """Show what an import would send and to where, without sending or saving anything."""
-    shown, confirm, _ = _prepare(path, file, group, model, port, rules)
+    shown, confirm, _ = _prepare(path, file, group, model, port, rules, metadata)
     return {**shown, "sent": False, "saved": False, "confirm": confirm,
             "next": "Check the masked source and the candidates. To send them, run the same "
                     "import again with --confirm and this digest."}
 
 
-def stage(path: Path, file: Path, group: int, model: str, port: int, confirm: str,
-          rules: Rules | None = None) -> dict:
-    shown, digest, table = _prepare(path, file, group, model, port, rules)
+def stage(path: Path, file: Path | bytes, group: int, model: str, port: int, confirm: str,
+          rules: Rules | None = None, *, metadata: dict | None = None) -> dict:
+    shown, digest, table = _prepare(path, file, group, model, port, rules, metadata)
     if confirm != digest:
         raise ValueError("The preview no longer matches; run import without --confirm and "
                          "check it again. Nothing was sent.")
@@ -202,7 +225,7 @@ def stage(path: Path, file: Path, group: int, model: str, port: int, confirm: st
     now = int(time.time())
     payload = _json(dict(source=masked, group_id=group, model=model, recorded_at=now,
                          nonce=token_hex(16), masked=shown["masked"],
-                         source_file=shown["source_file"],
+                         source_file=shown["source_file"], metadata=shown["metadata"],
                          snapshot=shown["snapshot"], changes=changes(masked, candidates, claims)))
     digest = _hash(payload)
     with _connect(path, write=True) as db:
@@ -241,8 +264,10 @@ def review(path: Path, review_id: int | None = None) -> dict:
         return {**json.loads(row.pop("payload")), **row}
 
 
-def reject(path: Path, review_id: int) -> dict:
+def reject(path: Path, review_id: int, *, digest: str | None = None) -> dict:
     with _connect(path, write=True) as db:
+        if digest is not None:
+            _pending(db, review_id, digest)
         row = db.execute("SELECT payload FROM memory_reviews WHERE id=? AND state='PENDING'",
                          (review_id,)).fetchone()
         if not row:
@@ -279,7 +304,7 @@ def approve(path: Path, review_id: int, digest: str, encoder: Encoder | None) ->
         now = int(time.time())
         group = draft["group_id"]
         if _snapshot(db, group, now)[1] != draft["snapshot"]:
-            raise ValueError("Stale review; reject it and import again")
+            raise StaleReview("Stale review; reject it and import again")
         policy = db.execute("SELECT policy FROM retention").fetchone()[0]
         source_file = draft.get("source_file") or {}
         raw = db.execute(
@@ -287,6 +312,7 @@ def approve(path: Path, review_id: int, digest: str, encoder: Encoder | None) ->
             (draft["source"] if policy == "full" else None, draft["recorded_at"],
              source_file.get("name"), source_file.get("sha256") or _hash(draft["source"]))
         ).lastrowid
+        sources.save(db, raw, draft.get("metadata"))
         ids = []
         for item, blob in zip(draft["changes"], vectors, strict=True):
             episode = db.execute(
