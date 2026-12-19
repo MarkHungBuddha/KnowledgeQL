@@ -9,6 +9,7 @@ const EXAMPLES = ["資料庫", "DuckDB", "原因", "備份", "登入", "Redis", 
 
 const $ = (selector) => document.querySelector(selector);
 const main = $("#main");
+const mode = $("#mode");
 const input = $("#search-input");
 let shell = null;      // overview data for the sidebar
 let renderSeq = 0;
@@ -148,7 +149,7 @@ async function api(path) {
   try {
     response = await fetch(path, { credentials: "same-origin", headers: { Accept: "application/json" } });
   } catch {
-    throw new ApiError(0, "連不上本機預覽服務。請確認終端機裡的 knowledgeql browse 仍在執行。");
+    throw new ApiError(0, "連不上本機瀏覽服務。請確認終端機裡的 knowledgeql browse 仍在執行。");
   }
   let body = null;
   try { body = await response.json(); } catch { /* handled below */ }
@@ -227,6 +228,13 @@ async function loadShell() {
     shell = null;
     return;
   }
+  const s = shell.source;
+  $(".brand-name").textContent = s.demo ? "範例知識庫" : s.name;
+  mode.hidden = !s.semantic;
+  const origin = s.demo ? "內建合成資料" : `本機檔案 ${s.name}（${s.format}）`;
+  const search = s.semantic ? "可切換關鍵字搜尋與本機 E5 語意排序"
+    : s.fallback ? "E5 或相容向量無法使用，已改用關鍵字搜尋" : "關鍵字搜尋";
+  $("#source").textContent = `${origin} · 唯讀 · ${search}`;
   const t = shell.totals;
   for (const [key, value] of Object.entries({ decisions: t.decisions, proposals: t.proposals, history: t.history })) {
     const el = document.querySelector(`[data-count="${key}"]`);
@@ -306,12 +314,12 @@ function showError(error) {
   document.title = "無法載入 · KnowledgeQL";
   if (error.status === 401) {
     fill(stateBox("lock", "工作階段已失效",
-      "預覽服務可能已重新啟動。請回到終端機，重新開啟它顯示的完整網址。"));
+      "瀏覽服務可能已重新啟動。請回到終端機，重新開啟它顯示的完整網址。"));
     return;
   }
   if (error.status === 404) {
     fill(stateBox("question", "找不到這個項目",
-      "這個編號在範例知識庫裡不存在，可能是網址打錯了。",
+      "這個編號在這個知識庫裡不存在，可能是網址打錯了。",
       h("a", { href: "#/", text: "回到總覽" })));
     return;
   }
@@ -348,7 +356,7 @@ async function homePage() {
   });
   fill(
     h("header", { class: "page-head" },
-      h("h1", { tabindex: "-1", text: "範例知識庫" }),
+      h("h1", { tabindex: "-1", text: data.source.demo ? "範例知識庫" : data.source.name }),
       h("ul", { class: "stats" },
         h("li", {}, h("b", { text: t.decisions }), "項現行決策"),
         h("li", {}, h("b", { text: t.proposals }), "項提案"),
@@ -356,7 +364,10 @@ async function homePage() {
         h("li", {}, h("b", { text: t.history }), "個舊版本"),
         h("li", {}, h("b", { text: t.themes }), "個主題"),
         h("li", {}, "最後變更 ", h("b", { text: day(t.updated_at) }))),
-      h("p", { class: "notice" }, "這是內建的合成資料，只能瀏覽，不能修改。每筆記憶都能點開，查看版本沿革和對應的原文摘錄。")),
+      h("p", { class: "notice" }, data.source.demo
+        ? "點開記憶就能查看版本沿革和原文摘錄。"
+        : (data.source.retention === "full" ? "這份資料庫保留全文，網頁只顯示摘錄。" : "這份資料庫只保留來源參照和核對過的摘錄。")
+          + "舊檔和備份仍有明文，請妥善保管。")),
     h("div", { class: "home" },
       h("div", {},
         h("div", { class: "section-head" }, h("h2", { text: "各主題的現行決策" }),
@@ -369,7 +380,7 @@ async function homePage() {
 }
 
 function browseTitle(f) {
-  if (f.q) return `搜尋「${f.q}」`;
+  if (f.q) return `搜尋結果「${f.q}」`;
   if (f.status === "CURRENT" && f.type === "DECISION") return "現行決策";
   if (f.status === "CURRENT" && f.type === "PROPOSAL") return "提案";
   if (f.status === "CURRENT" && f.type === "ANY") return "所有現行記憶";
@@ -378,7 +389,11 @@ function browseTitle(f) {
   return f.status === "CURRENT" ? `現行${type}` : `${type}・${STATUS[f.status]}`;
 }
 
-function browseLede(f) {
+function browseLede(f, data) {
+  if (data.mode === "semantic") return "本機 E5 依語意相近程度排列篩選後的所有項目。這些搜尋結果可能與問題無關，請核對狀態和來源。";
+  if (f.q && mode.value === "semantic") return [...data.query].length <= 2
+    ? "一、兩個字的查詢採用關鍵字搜尋，逐字比對。"
+    : "這次無法用 E5 排序，已改用關鍵字搜尋。";
   if (f.q) return "比對記憶內容中的關鍵字。多個關鍵字以空格分開時，每個都要出現。";
   if (f.type === "DECISION" && f.status === "CURRENT") return "目前有效、已經拍板的決策。提案和舊版本不在這裡。";
   if (f.type === "PROPOSAL") return "提過但還沒核准的想法。提案不是決策，通過前不應照著做。";
@@ -387,30 +402,41 @@ function browseLede(f) {
 }
 
 async function browsePage() {
+  const seq = renderSeq;
   const f = currentBrowse();
-  const query = new URLSearchParams({ q: f.q, type: f.type, status: f.status });
+  const query = new URLSearchParams({ mode: mode.value, q: f.q, type: f.type, status: f.status });
   if (f.theme) query.set("theme", f.theme);
   const data = await api(`/api/search?${query}`);
+  if (seq !== renderSeq) return;
   if (input !== document.activeElement) input.value = f.q;
   title(browseTitle(f));
 
+  // A previous filter may still be waiting for E5. Merge into the live route.
+  function filterLink(change) {
+    return {
+      href: browseHref({ ...f, ...change }),
+      onclick: (event) => {
+        event.currentTarget.href = browseHref({ ...currentBrowse(), ...change });
+      },
+    };
+  }
   const typeCounts = data.facets.type;
   const total = TYPES.reduce((sum, t) => sum + typeCounts[t], 0);
   const typeSeg = h("nav", { class: "seg", "aria-label": "依類型篩選" },
     [["ANY", "全部", total], ...TYPES.map((t) => [t, TYPE[t], typeCounts[t]])].map(([value, label, n]) =>
       h("a", {
-        href: browseHref({ ...f, type: value }),
+        ...filterLink({ type: value }),
         "aria-current": f.type === value ? "true" : null,
         class: n === 0 ? "is-zero" : null,
       }, label, h("span", { class: "n", text: n }))));
   const statusSeg = h("nav", { class: "seg", "aria-label": "依狀態篩選" },
     Object.entries(STATUS).map(([value, label]) =>
-      h("a", { href: browseHref({ ...f, status: value }), "aria-current": f.status === value ? "true" : null },
+      h("a", { ...filterLink({ status: value }), "aria-current": f.status === value ? "true" : null },
         label, h("span", { class: "n", text: data.facets.status[value] }))));
   const themes = shell ? shell.themes : [];
   const themeSelect = h("label", { class: "select" }, "主題",
     h("select", {
-      onchange: (e) => go(browseHref({ ...f, theme: e.target.value })),
+      onchange: (e) => go(browseHref({ ...currentBrowse(), theme: e.target.value })),
     }, h("option", { value: "", text: "所有主題" }),
     themes.map((t) => h("option", { value: String(t.id), selected: String(t.id) === f.theme, text: t.name }))));
 
@@ -425,9 +451,9 @@ async function browsePage() {
         ? h("p", {}, h("strong", { text: `目前的篩選條件下，沒有符合「${f.q}」的記憶。` }), "放寬條件後可以看到其他結果。")
         : f.q
           ? h("p", {}, h("strong", { text: `找不到符合「${f.q}」的記憶。` }),
-            "知識庫可能沒有記錄這件事。搜尋只比對字面，問句請改用較短的關鍵字。")
+            data.mode === "semantic" ? "請放寬篩選條件。" : "知識庫可能沒有記錄這件事。請試試較短的關鍵字。")
           : h("p", { text: "這個篩選條件下沒有記憶。" }),
-      elsewhere.length ? h("div", { class: "suggest" }, elsewhere) : suggestions("可以試試這些關鍵字："));
+      elsewhere.length ? h("div", { class: "suggest" }, elsewhere) : shell?.source.demo ? suggestions("可以試試這些關鍵字：") : null);
   } else if (!f.q && !f.theme) {
     const groups = new Map();
     for (const m of data.items) {
@@ -445,7 +471,7 @@ async function browsePage() {
   fill(
     h("header", { class: "page-head" },
       h("h1", { tabindex: "-1", text: browseTitle(f) }),
-      h("p", { class: "lede", text: browseLede(f) })),
+      h("p", { class: "lede", text: browseLede(f, data) })),
     h("div", { class: "filters" }, typeSeg, statusSeg, themeSelect),
     data.items.length
       ? h("p", { class: "result-meta", "aria-live": "polite",
@@ -545,6 +571,9 @@ function excerptSection(ex) {
         items.push(h("figure", { class: "quote" },
           h("blockquote", { text: `「${e.text}」` }),
           h("figcaption", { text: `來源紀錄 #${e.raw_log_id} · 片段 #${e.episode_id} · ${day(e.occurred_at)}` })));
+      } else if (e.kind === "whole_record") {
+        items.push(h("div", { class: "source-state" }, h("strong", { text: "尚無可引用的摘錄" }),
+          `片段 #${e.episode_id} 包含來源紀錄 #${e.raw_log_id} 的全文，因此不顯示。`));
       } else if (e.kind === "not_verbatim") {
         items.push(h("div", { class: "source-state" }, h("strong", { text: "尚無可引用的摘錄" }),
           `來源紀錄 #${e.raw_log_id} 的片段標記為「${e.label || "（空白）"}」，不是原文逐字內容，不能當作引文。`));
@@ -680,13 +709,17 @@ let typing = null;
 
 function searchFor(q, { replace }) {
   const f = currentBrowse();
-  const base = f && f.q ? f : { type: "ANY", status: "CURRENT", theme: "" };
+  const base = f || { type: "ANY", status: "CURRENT", theme: "" };
   if (!q) {
     if (f && f.q) go(browseHref({ ...f, q: "" }), { replace: true });
     return;
   }
   go(browseHref({ ...base, q }), { replace: replace && Boolean(f && f.q) });
 }
+
+mode.addEventListener("change", () => {
+  if (currentBrowse()?.q) render();
+});
 
 input.addEventListener("input", () => {
   clearTimeout(typing);

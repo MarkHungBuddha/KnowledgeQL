@@ -6,8 +6,10 @@ the linked episode quotes only; full raw logs stay inside this process.
 """
 
 from pathlib import Path
+import sqlite3
 import time
 
+from .embedding import Encoder, vector
 from .reader import _execute, kept, source_fields
 from .transpiler import Plan
 
@@ -110,7 +112,7 @@ def _check_filters(theme_id, memory_type, status):
 
 def search_memories(path: Path, query: str = "", theme_id: int | None = None,
                     memory_type: str = "DECISION", status: str = "CURRENT",
-                    limit: int = 50) -> dict:
+                    limit: int = 50, *, encoder: Encoder | None = None) -> dict:
     """Find memories by keywords, theme, type and current or historical status."""
     query, terms = _terms(query)
     _check_filters(theme_id, memory_type, status)
@@ -118,7 +120,7 @@ def search_memories(path: Path, query: str = "", theme_id: int | None = None,
         raise ValueError("Expected a limit from 1 to 200")
     now = int(time.time())
     params = {"now": now}
-    base = _keyword_clauses(terms, params)
+    base = []
     if theme_id is not None:
         params["theme"] = theme_id
         base.append("m.group_id = :theme")
@@ -133,8 +135,35 @@ def search_memories(path: Path, query: str = "", theme_id: int | None = None,
         return ("WHERE " + " AND ".join(clauses)) if clauses else ""
 
     params["limit"] = limit + 1
-    rows = _rows(path, f"""{_ITEM} {where(status_clause, type_clause)}
-        ORDER BY is_current DESC, {_TYPE_ORDER}, m.valid_from DESC, m.id DESC LIMIT :limit""", params)
+    ranked = None
+    if encoder is not None and len(query) > 2:
+        # Score only eligible memories. A missing vector sorts first so even a
+        # small LIMIT detects incomplete coverage and preserves keyword search.
+        try:
+            blob = vector(encoder.query(query), encoder.dimensions)
+        except Exception:
+            blob = None  # Optional local inference failed.
+        if blob is not None:
+            try:
+                ranked = _rows(path, f"""
+                    SELECT m.id, (SELECT vec_distance_cosine(v.embedding, :query)
+                                  FROM memories_vec v WHERE v.rowid = m.id) AS distance
+                    FROM memories m {where(status_clause, type_clause)}
+                    ORDER BY distance ASC NULLS FIRST, m.id DESC LIMIT :limit
+                """, params | {"query": blob})
+            except sqlite3.OperationalError:
+                ranked = None
+    if ranked is not None and (not ranked or ranked[0]["distance"] is not None):
+        items = _load(path, {r["id"] for r in ranked}, now)
+        results = [items[r["id"]] for r in ranked]
+        terms = []
+        mode = "semantic"
+    else:
+        base.extend(_keyword_clauses(terms, params))
+        rows = _rows(path, f"""{_ITEM} {where(status_clause, type_clause)}
+            ORDER BY is_current DESC, {_TYPE_ORDER}, m.valid_from DESC, m.id DESC LIMIT :limit""", params)
+        results = [_item(r, now) for r in rows]
+        mode = "keyword"
     facet_params = {k: v for k, v in params.items() if k != "limit"}
     by_type = {r["type"]: r["n"] for r in _rows(path, f"""
         SELECT m.type, count(*) AS n FROM memories m {where(status_clause)} GROUP BY m.type
@@ -147,8 +176,9 @@ def search_memories(path: Path, query: str = "", theme_id: int | None = None,
         "query": query,
         "terms": terms,
         "filters": {"theme_id": theme_id, "type": memory_type, "status": status},
-        "items": [_item(r, now) for r in rows[:limit]],
-        "truncated": len(rows) > limit,
+        "mode": mode,
+        "items": results[:limit],
+        "truncated": len(results) > limit,
         "facets": {
             "type": {t: by_type.get(t, 0) for t in TYPES},
             "status": {"CURRENT": by_status["current"] or 0, "HISTORY": by_status["history"] or 0,
@@ -216,6 +246,7 @@ def get_excerpt(path: Path, memory_id: int) -> dict:
     a reference to the source was kept, when it was checked word for word on storage. Older
     imports may hold a label such as "Revision" instead; those are reported as
     not verbatim so a reader does not mistake them for the original words.
+    Withhold episodes that would reproduce the full stored record.
     """
     _id(memory_id)
     if not _rows(path, "SELECT 1 AS ok FROM memories WHERE id = :id", {"id": memory_id}):
@@ -236,6 +267,9 @@ def get_excerpt(path: Path, memory_id: int) -> dict:
             kind = "unavailable"
         elif row["log"] is None:
             kind = "verbatim" if row["verbatim"] == 1 and quote.strip() else "not_verbatim"
+        elif row["log"].strip() and row["log"].strip() in quote:
+            # A legacy episode can contain the entire record, even as a label.
+            kind = "whole_record"
         elif quote.strip() and quote in row["log"]:
             kind = "verbatim"
         else:

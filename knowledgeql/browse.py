@@ -6,7 +6,7 @@ Host header against DNS rebinding, and requires a per-launch session token that 
 terminal prints. There is no endpoint for SQL, file paths or raw logs.
 """
 
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +19,8 @@ import sqlite3
 import tempfile
 from urllib.parse import parse_qs, urlsplit
 
+from . import upgrade
+from .embedding import LocalE5
 from .service import KnowledgeQL
 from .write import create_preview_database
 
@@ -38,7 +40,7 @@ DENIED = """<!doctype html><html lang="zh-Hant-TW"><meta charset="utf-8">
 <style>body{font:16px/1.7 system-ui,sans-serif;max-width:34rem;margin:15vh auto;padding:0 1.5rem;color:#2b2a27}h1{font-size:1.25rem}</style>
 <body>
 <h1>請用終端機顯示的網址開啟</h1>
-<p>這個本機預覽每次啟動都會產生新的存取碼。請回到執行 <code>knowledgeql browse --demo</code>
+<p>本機服務每次啟動都會產生新的存取碼。請回到執行 <code>knowledgeql browse</code>
 的終端機，複製含 <code>token=</code> 的完整網址，再貼到瀏覽器。</p>
 </body></html>"""
 INT = re.compile(r"[0-9]{1,18}")
@@ -75,25 +77,29 @@ def _found(result: dict) -> dict:
     return result
 
 
-def route(service: KnowledgeQL, path: str, params: dict) -> dict:
+def route(service: KnowledgeQL, path: str, params: dict, source: dict) -> dict:
     """Map one GET path to a fixed catalog call. Unknown paths raise ApiError(404)."""
     parts = path.strip("/").split("/")
     if parts[0] != "api":
         raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
     match parts[1:]:
         case ["overview"]:
-            return service.overview()
+            return service.overview() | {"source": source}
         case ["themes"]:
             return service.list_themes()
         case ["themes", key]:
             return _found(service.get_theme(_int(key, "theme ID")))
         case ["search"]:
+            mode = _one(params, "mode", "keyword")
+            if mode not in ("keyword", "semantic"):
+                raise ValueError("Unknown search mode")
             return service.search_memories(
                 _one(params, "q", ""),
                 _int(_one(params, "theme"), "theme", required=False),
                 _one(params, "type", "ANY"),
                 _one(params, "status", "CURRENT"),
                 _int(_one(params, "limit", "100"), "limit"),
+                semantic=mode == "semantic",
             )
         case ["memories", key]:
             return _found(service.get_memory(_int(key, "memory ID")))
@@ -109,7 +115,8 @@ def route(service: KnowledgeQL, path: str, params: dict) -> dict:
 class PreviewServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, service: KnowledgeQL, port: int = 0):
+    def __init__(self, service: KnowledgeQL, port: int, source: dict):
+        self.source = source
         self.service = service
         self.token = secrets.token_urlsafe(24)
         super().__init__(("127.0.0.1", port), Handler)
@@ -204,7 +211,8 @@ class Handler(BaseHTTPRequestHandler):
         if not url.path.startswith("/api/"):
             return self._error(HTTPStatus.NOT_FOUND, "Not found")
         try:
-            return self._json(HTTPStatus.OK, route(self.server.service, url.path, params))
+            return self._json(HTTPStatus.OK, route(self.server.service, url.path, params,
+                                                   self.server.source))
         except ApiError as exc:
             return self._json(exc.status, {"error": str(exc)})
         except ValueError as exc:
@@ -222,6 +230,29 @@ def missing_assets() -> list[str]:
     return [name for name, _ in ASSETS.values() if not (WEB / name).is_file()]
 
 
+@contextmanager
+def open_browser_server(path: Path | None, model: Path | None, port: int):
+    """Only CLI arguments select the database and optional local encoder."""
+    if path is None:
+        with DemoPreview(port) as demo:
+            yield demo.server
+        return
+
+    info = upgrade.check(path)
+    if info["format"] not in {"v0.1", "v0.2"} or info["problems"]:
+        raise ValueError("Unsupported or damaged KnowledgeQL database")
+    encoder = None
+    if (model is not None and info["dimensions"] == LocalE5.dimensions
+            and info["counts"]["vectors"]):
+        with suppress(Exception):  # Missing optional dependencies or unusable model files.
+            encoder = LocalE5(model)
+    source = {"demo": False, "name": path.name, "format": info["format"],
+              "retention": info.get("retention", "full"), "semantic": encoder is not None,
+              "fallback": model is not None and encoder is None}
+    with PreviewServer(KnowledgeQL(path, encoder), port, source) as server:
+        yield server
+
+
 class DemoPreview:
     """Create a fresh synthetic database in a temporary folder and serve it."""
 
@@ -233,7 +264,7 @@ class DemoPreview:
         try:
             path = self.folder / "demo.db"
             create_preview_database(path)
-            self.server = PreviewServer(KnowledgeQL(path), port)
+            self.server = PreviewServer(KnowledgeQL(path), port, {"demo": True, "semantic": False})
         except BaseException:
             shutil.rmtree(self.folder, ignore_errors=True)
             raise

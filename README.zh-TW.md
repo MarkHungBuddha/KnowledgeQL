@@ -38,7 +38,7 @@ python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-## 瀏覽範例知識庫（v0.2 預覽）
+## 在本機瀏覽知識庫（v0.2 開發版）
 
 v0.1.0 發行版沒有這個功能。請在專案目錄用 `python -m pip install .`（或上一節的 `-e .`）安裝，再執行：
 
@@ -46,7 +46,7 @@ v0.1.0 發行版沒有這個功能。請在專案目錄用 `python -m pip instal
 knowledgeql browse --demo
 ```
 
-指令會在暫存資料夾建立一份繁中合成知識庫，共 8 個主題、41 筆記憶和 29 份原始紀錄，涵蓋決策、提案、規則、事實、資料缺口、假設、被取代的舊版和撤回的提案。網頁只在 127.0.0.1 提供服務，啟動後會開啟預設瀏覽器，並在終端機印出含一次性存取碼的網址。按 Ctrl+C 停止，範例資料庫會一併刪除。加上 `--port 8765` 可固定連接埠，`--no-open` 則不自動開啟瀏覽器。不需要模型、API 金鑰或任何線上服務。
+指令會在暫存資料夾建立一份繁中合成知識庫，共 8 個主題、41 筆記憶和 29 份原始紀錄，涵蓋決策、提案、規則、事實、資料缺口、假設、被取代的舊版和撤回的提案。網頁只在 127.0.0.1 提供服務，啟動後會開啟預設瀏覽器，並在終端機印出含本次啟動存取碼的網址。按 Ctrl+C 停止，範例資料庫會一併刪除。加上 `--port 8765` 可固定連接埠，`--no-open` 則不自動開啟瀏覽器。不需要模型、API 金鑰或任何線上服務。
 
 網頁依主題列出現行決策，也能瀏覽提案、其他類型的記憶、舊版本與最近變更。每筆記憶都會標出狀態、版本沿革和支持它的那句原文。搜尋比對記憶內容中的關鍵字，可依類型、狀態（現行、歷史、全部）和主題篩選。按 `/` 或 Ctrl+K 可直接搜尋。
 
@@ -57,14 +57,25 @@ knowledgeql browse --demo
 | 請求 | 只接受 GET 和 HEAD，並設定嚴格的 Content-Security-Policy。沒有任何端點接受 SQL 或檔案路徑 |
 | 來源 | 只回傳與記憶連結的那句引文，不回傳整份原始紀錄。若來源片段不是原文的逐字內容（例如 v0.1 範例的 `Revision`），畫面會標示「尚無可引用的摘錄」 |
 
-一定要加 `--demo`。預覽版還不能開啟自己的資料庫。
+**開啟自己的資料庫**時，請把 `project.db` 換成可信任的本機檔案。以下兩種啟動方式擇一，`--db` 和 `--model` 都放在 `browse` 前面。
+
+```sh
+knowledgeql --db project.db browse
+knowledgeql --db project.db --model .venv/e5 browse
+```
+
+第一行只用關鍵字，不必下載模型。若已設定 `KNOWLEDGEQL_E5_DIR`，程式也會嘗試載入該目錄的模型。第二行指定本機 E5 目錄。資料庫已有相容向量時，可在搜尋框旁切換「語意排序」。請使用建立索引時的模型，程式只能檢查向量維度，無法從檔案確認模型身分。
+
+- 預設用關鍵字搜尋。輸入「備份」或「登入」就能查到繁中範例的現行決策。即使選了語意排序，一、兩個字仍逐字比對。
+- 語意排序先篩選狀態、類型與主題，再依餘弦相似度排列，最多列出前 100 筆。搜尋結果可能與問題無關，請點開核對狀態和摘錄。模型無法使用、向量維度不符或篩選後有項目缺少向量時，畫面會說明已改用關鍵字搜尋。
+- 網頁會顯示檔名與格式，只能讀取，關閉時會保留原檔。`--demo` 一律開啟內建範例。v0.1 和 `full` 檔案也只透過 `get_excerpt` 提供摘錄，片段包含整份原文時不顯示。舊檔與備份仍有明文。網頁尚未開放匯入。
 
 網頁背後是固定參數的查詢，Python 也能直接呼叫。每個方法都回傳可轉成 JSON 的字典，不接受 SQL。
 
 | `KnowledgeQL` 方法 | 回傳內容 |
 | --- | --- |
 | `search_current(query="", theme_id=None, memory_type="DECISION")` | 目前有效的記憶。預設只列現行決策 |
-| `search_memories(query, theme_id, memory_type, status)` | `status` 可為 `CURRENT`、`HISTORY` 或 `ANY`，`memory_type` 可指定類型或 `ANY`。另附各類型和各狀態的筆數 |
+| `search_memories(query, theme_id, memory_type, status)` | `status` 可為 `CURRENT`、`HISTORY` 或 `ANY`，`memory_type` 可指定類型或 `ANY`。另附各類型和各狀態的筆數。可加 `semantic=True` 使用已設定的編碼器，`mode` 回報實際搜尋方式 |
 | `get_memory(id)` | 單筆記憶、狀態，以及同主題的其他現行記憶 |
 | `get_history(id)` | 沿 `supersedes_id` 連起來的所有版本，由舊到新排列，並指出現行版本 |
 | `get_excerpt(id)` | 連結的引文和來源編號。`status` 為 `available`、`no_excerpt`、`no_source` 或 `unavailable` |

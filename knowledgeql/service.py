@@ -100,9 +100,10 @@ class KnowledgeQL:
 
     def search_memories(self, query: str = "", theme_id: int | None = None,
                         memory_type: str = "DECISION", status: str = "CURRENT",
-                        limit: int = 50) -> dict:
+                        limit: int = 50, *, semantic: bool = False) -> dict:
         """Find current (CURRENT), earlier (HISTORY) or all (ANY) memories."""
-        return catalog.search_memories(self.path, query, theme_id, memory_type, status, limit)
+        return catalog.search_memories(self.path, query, theme_id, memory_type, status, limit,
+                                       encoder=self.encoder if semantic else None)
 
     def get_memory(self, memory_id: int) -> dict:
         """Return one memory, its state and current neighbours in the same theme."""

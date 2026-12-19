@@ -40,6 +40,13 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
       - run: python -m pip install .
       - run: python -m pip check
+      - name: Test conversion with the released v0.1.0 wheel
+        if: runner.os == 'Linux' && matrix.python == '3.14'
+        run: |
+          python -m venv "$RUNNER_TEMP/v010"
+          old="$RUNNER_TEMP/v010/bin/python"
+          "$old" -m pip install "https://github.com/MarkHungBuddha/KnowledgeQL/releases/download/v0.1.0/knowledgeql-0.1.0-py3-none-any.whl#sha256=263d8aac694d69a932c18c55705103f34f0c394028cd5b7f289945d42a8b561e"
+          KNOWLEDGEQL_V010_PYTHON="$old" python -m unittest discover -s tests -p test_upgrade.py -k ReleaseFileTests -v
       - run: python -m unittest discover -s tests -v
       - name: Exercise installed package outside the checkout
         working-directory: ${{ runner.temp }}

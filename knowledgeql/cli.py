@@ -25,7 +25,8 @@ def configure(ctx: typer.Context,
                                                 file_okay=False)):
     """Set the database and optional local E5 directory before the command."""
     if ctx.invoked_subcommand == "browse":
-        return  # The preview opens only its own synthetic database.
+        ctx.obj = (db, model)
+        return
     if db is None:
         raise typer.BadParameter("Missing option (or set KNOWLEDGEQL_DB)", param_hint="'--db'")
     if ctx.invoked_subcommand not in {"init", "demo"} and not db.is_file():
@@ -202,31 +203,33 @@ def serve(ctx: typer.Context,
 
 
 @app.command()
-def browse(demo: bool = typer.Option(False, "--demo", help="Open the built-in synthetic sample."),
+def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="Open the built-in synthetic sample."),
            port: int = typer.Option(0, min=0, max=65535, help="Local port; 0 picks a free one."),
            open_browser: bool = typer.Option(True, "--open/--no-open",
                                              help="Open the page in the default browser.")):
-    """Browse the synthetic knowledge base in a local, read-only web page."""
-    from .browse import DemoPreview
+    """Browse a local database (--db FILE browse) or the built-in sample (browse --demo)."""
+    from .browse import open_browser_server
 
-    if not demo:
-        raise typer.BadParameter("This preview only opens the built-in sample; add --demo",
-                                 param_hint="--demo")
+    db, model = ctx.obj
+    if demo:
+        db = None  # Never expose an environment-selected file in sample mode.
+    elif db is None:
+        raise typer.BadParameter("Use --db FILE before browse or add --demo")
+    elif not db.is_file():
+        raise typer.BadParameter("Database file does not exist", param_hint="--db")
     try:
-        preview = DemoPreview(port)
+        with open_browser_server(db, model, port) as server:
+            source = "synthetic sample" if demo else db.name
+            typer.echo(f"KnowledgeQL ({source}, read-only, this computer only)")
+            typer.echo(f"Open: {server.url}")
+            typer.echo("Press Ctrl+C to stop." + (" The sample is deleted on exit." if demo else ""))
+            if open_browser:
+                import webbrowser
+
+                webbrowser.open(server.url)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        typer.echo("Stopped.")
     except (ValueError, sqlite3.Error, OSError) as exc:
         typer.echo(f"KnowledgeQL: {exc}", err=True)
         raise typer.Exit(1) from exc
-    with preview:
-        url = preview.server.url
-        typer.echo("KnowledgeQL preview (synthetic sample, read-only, this computer only)")
-        typer.echo(f"Open: {url}")
-        typer.echo("Press Ctrl+C to stop. The sample database is deleted on exit.")
-        if open_browser:
-            import webbrowser
-
-            webbrowser.open(url)
-        try:
-            preview.server.serve_forever()
-        except KeyboardInterrupt:
-            typer.echo("Stopped.")

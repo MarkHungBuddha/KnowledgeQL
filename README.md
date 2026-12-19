@@ -38,15 +38,15 @@ python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-## Browse the sample knowledge base (v0.2 preview)
+## Browse a local knowledge base (v0.2 development build)
 
-This preview is not in the v0.1.0 release. Install from a checkout with `python -m pip install .` (or `-e .` as above), then run:
+The browser is not in the v0.1.0 release. Install from a checkout with `python -m pip install .` (or `-e .` as above), then run:
 
 ```sh
 knowledgeql browse --demo
 ```
 
-The command builds a synthetic Traditional Chinese knowledge base in a temporary folder: 8 themes, 41 memories and 29 source records, covering decisions, proposals, rules, facts, knowledge gaps, hypotheses, replaced versions and withdrawn proposals. It serves the page on 127.0.0.1, opens your default browser and prints the address with a one-time token. Press Ctrl+C to stop; the sample database is deleted on exit. Use `--port 8765` for a fixed port and `--no-open` to skip the browser. No model, API key or online service is needed.
+The command builds a synthetic Traditional Chinese knowledge base in a temporary folder: 8 themes, 41 memories and 29 source records, covering decisions, proposals, rules, facts, knowledge gaps, hypotheses, replaced versions and withdrawn proposals. It serves the page on 127.0.0.1, opens your default browser and prints the address with a per-launch token. Press Ctrl+C to stop; the sample database is deleted on exit. Use `--port 8765` for a fixed port and `--no-open` to skip the browser. No model, API key or online service is needed.
 
 The page lists current decisions by theme, proposals, other memory types, earlier versions and recent changes. Each memory shows its state, its version timeline and the quote that supports it. Search matches keywords in memory text and filters by type, status (current, history, all) and theme. Press `/` or Ctrl+K to search.
 
@@ -57,14 +57,25 @@ The page lists current decisions by theme, proposals, other memory types, earlie
 | Requests | GET and HEAD only, with a strict Content-Security-Policy. No endpoint accepts SQL or file paths |
 | Sources | Returns only the quote linked to a memory, never the whole raw log. A source label that is not a verbatim part of its record, such as `Revision` in the v0.1 sample, is shown as "no citable excerpt" |
 
-`--demo` is required. The preview cannot open your own database yet.
+**To open your own database**, replace `project.db` with a trusted local file. Choose one command. Put both `--db` and `--model` before `browse`.
+
+```sh
+knowledgeql --db project.db browse
+knowledgeql --db project.db --model .venv/e5 browse
+```
+
+The first command needs no model. If `KNOWLEDGEQL_E5_DIR` is set, the browser also tries to load that local model. The second command specifies the E5 directory explicitly. With compatible vectors, the selector beside the search field offers semantic ranking (語意排序). Use the same model that built the index. KnowledgeQL can check dimensions but cannot verify the model identity from the file.
+
+- Keyword search is the default. Try 備份 or 登入 in the Chinese sample. One- and two-character queries always use literal matching.
+- Semantic search filters by status, type and theme before ranking by cosine similarity. The page shows up to 100 results. Even unrelated items can appear, so check the status and excerpt. The page reports a fallback to keywords if E5 fails, dimensions differ or a filtered memory lacks a vector.
+- The page identifies the file by name and format. It opens read-only and stays on disk after shutdown. `--demo` always opens the built-in sample. Even with v0.1 and `full`, the browser uses only `get_excerpt` for sources and withholds episodes containing the entire stored record. Old files and backups still contain plaintext. Imports remain CLI-only.
 
 The page uses fixed-parameter queries that Python callers can use too. Each method returns JSON-ready dictionaries and takes no SQL.
 
 | `KnowledgeQL` method | Returns |
 | --- | --- |
 | `search_current(query="", theme_id=None, memory_type="DECISION")` | Memories in effect now. The default lists current decisions only |
-| `search_memories(query, theme_id, memory_type, status)` | `status` is `CURRENT`, `HISTORY` or `ANY`; `memory_type` is a type or `ANY`. Includes per-type and per-status counts |
+| `search_memories(query, theme_id, memory_type, status)` | `status` is `CURRENT`, `HISTORY` or `ANY`; `memory_type` is a type or `ANY`. Includes per-type and per-status counts. Pass `semantic=True` to use a configured encoder. `mode` reports the actual search method |
 | `get_memory(id)` | One memory with its state and current neighbours in the same theme |
 | `get_history(id)` | Every version linked through `supersedes_id`, oldest first, and the current one |
 | `get_excerpt(id)` | Linked quotes and source IDs. `status` is `available`, `no_excerpt`, `no_source` or `unavailable` |

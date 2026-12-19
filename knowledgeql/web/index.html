@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title>範例知識庫 · KnowledgeQL</title>
+<title>本機知識庫 · KnowledgeQL</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script type="module" src="/static/app.js"></script>
@@ -16,8 +16,8 @@
     <div class="brand">
       <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M8 8h8M8 12h5M8 16h8"/></svg>
       <div>
-        <div class="brand-name">範例知識庫</div>
-        <div class="brand-sub">KnowledgeQL 預覽</div>
+        <div class="brand-name">本機知識庫</div>
+        <div class="brand-sub">KnowledgeQL</div>
       </div>
     </div>
     <nav class="nav" id="nav">
@@ -33,7 +33,7 @@
       <nav class="nav themes" id="theme-nav" aria-labelledby="themes-heading"></nav>
     </div>
     <div class="sidebar-foot">
-      <span class="dot-muted" aria-hidden="true"></span>合成資料・唯讀・只在這台電腦
+      <span class="dot-muted" aria-hidden="true"></span>唯讀・只在這台電腦
     </div>
   </aside>
   <div class="backdrop" id="backdrop" hidden></div>
@@ -48,7 +48,12 @@
         <input id="search-input" name="q" type="search" autocomplete="off" spellcheck="false" maxlength="100" placeholder="搜尋決策、提案、規則…">
         <kbd class="search-key" aria-hidden="true">/</kbd>
       </form>
+      <select id="mode" aria-label="搜尋方式" hidden>
+        <option value="keyword">關鍵字</option>
+        <option value="semantic">語意排序</option>
+      </select>
     </header>
+    <div id="source" class="source-info"></div>
     <main id="main" tabindex="-1"></main>
   </div>
 </div>
