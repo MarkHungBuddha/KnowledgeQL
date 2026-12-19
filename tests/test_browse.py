@@ -2,6 +2,7 @@ from contextlib import closing
 import http.client
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -272,8 +273,14 @@ class CommandTests(unittest.TestCase):
         env = os.environ.copy()
         env.pop("KNOWLEDGEQL_DB", None)
         env["PYTHONUTF8"] = "1"
-        return subprocess.run([sys.executable, "-m", "knowledgeql", *args], capture_output=True,
-                              encoding="utf8", cwd=ROOT, env=env, timeout=30)
+        # CI sets GITHUB_ACTIONS, which makes Typer colour its errors; compare plain text.
+        for name in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"):
+            env.pop(name, None)
+        env["_TYPER_FORCE_DISABLE_TERMINAL"] = env["NO_COLOR"] = "1"
+        result = subprocess.run([sys.executable, "-m", "knowledgeql", *args], capture_output=True,
+                                encoding="utf8", cwd=ROOT, env=env, timeout=30)
+        result.stderr = re.sub(r"\x1b\[[0-9;]*m", "", result.stderr)
+        return result
 
     def test_browse_requires_source(self):
         result = self.run_cli("browse", "--no-open")

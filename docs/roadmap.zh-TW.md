@@ -60,7 +60,7 @@ v0.1 匯入時會把整份文件和同群組有效記憶送給模型，退回後
 | B4　搜尋與相容性 | 支援指定本機資料庫，預設用關鍵字搜尋。繁中一、兩字做字面比對。已有相容向量時，先篩選狀態、類型與主題再排序。 | 「備份」「登入」能找到對應決策。沒有 E5 仍可瀏覽。相近項目標示為搜尋結果，不直接當作已確認答案。 |
 | B5　來源管理與原文追溯 | 匯入時記錄來源資訊，從決策回查原文，也能從會議、討論串或文件查看相關記憶。 | 來源資訊不附在模型請求中。原文連結由讀者開啟，本機檔案只在瀏覽器核對。從同一來源能分辨決策與提案，舊檔仍可查詢。 |
 
-**B1 實際狀態（2026-12-20）：**完成，結果見[發布前驗收](validation.zh-TW.md#v02-正式版-b1新舊資料庫格式)。`check` 回報格式與能否寫入。v0.1 檔案只能讀取，要先用 `upgrade-plan` 列出每筆記憶，選擇 keep、pending 或 drop，再以 `upgrade` 轉成新檔。未確認的舊記憶不會送給模型，`confirm-legacy` 確認後才恢復比對。用 v0.1.0 wheel 建檔的轉換測試已在本機通過。CI 已加入這一步，尚未在 GitHub Actions 執行。
+**B1 實際狀態（2026-12-20）：**完成，結果見[發布前驗收](validation.zh-TW.md#v02-正式版-b1新舊資料庫格式)。`check` 回報格式與能否寫入。v0.1 檔案只能讀取，要先用 `upgrade-plan` 列出每筆記憶，選擇 keep、pending 或 drop，再以 `upgrade` 轉成新檔。未確認的舊記憶不會送給模型，`confirm-legacy` 確認後才恢復比對。用 v0.1.0 wheel 建檔的轉換測試已在本機通過，2026-12-20 也在 [GitHub Actions](https://github.com/MarkHungBuddha/KnowledgeQL/actions/runs/50542875872) 的 Ubuntu、Python 3.14 環境通過。
 
 **B2 實際狀態（2026-12-20）：**完成，結果見[發布前驗收](validation.zh-TW.md#v02-正式版-b2匯入預覽)。`import` 第一次只預覽：在記憶體中遮蔽原文和既有候選，列出遮蔽位置、會送出的候選和目的地，並附上確認碼。帶 `--confirm` 才會呼叫模型。自訂客戶代碼、手動遮蔽和內部網域用規則檔提供。草稿和正式資料只存遮蔽後的文字，模型輸出含疑似敏感內容時不儲存。網頁與 CLI 共用 [redact.py](../knowledgeql/redact.py) 和 [write.py](../knowledgeql/write.py)。執行 `knowledgeql --db team.db browse --llm qwen` 可在網頁貼上文字或選檔，補遮後預覽，確認後建立待審草稿。另加 `--review` 可在網頁核准與退回，詳見[網頁匯入驗收](validation.zh-TW.md#v02-網頁匯入)。
 

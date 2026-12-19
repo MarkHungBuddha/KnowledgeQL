@@ -88,7 +88,7 @@ Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_
 | Old file read-only | v0.1 files refuse `import`, `reject` and `confirm-legacy`; `import` never calls the model; query results and the file hash are unchanged | Pass |
 | Model requests | Unconfirmed converted memories are absent from requests to the local model until confirmed | Pass |
 | Plain-text notice | `check`, `upgrade-plan` and `upgrade` state on stderr or in JSON that the old file and its backups still hold plain text; pending drafts are not copied | Pass |
-| Released package | A virtual environment with the v0.1.0 wheel creates a file with `demo`; after conversion v0.1.0 queries the new file with the same result. Needs `KNOWLEDGEQL_V010_PYTHON`; CI does not run it yet | Pass (local) |
+| Released package | A virtual environment with the v0.1.0 wheel creates a file with `demo`; after conversion v0.1.0 queries the new file with the same result. Needs `KNOWLEDGEQL_V010_PYTHON`; B4 added it to CI, which ran it on 2026-12-20 in [GitHub Actions](https://github.com/MarkHungBuddha/KnowledgeQL/actions/runs/50542875872) | Pass (local, CI) |
 
 All 76 tests pass with 5 skipped: E5, local-model and released-package tests need extra setup. With `KNOWLEDGEQL_V010_PYTHON` set, the released-package test passes too.
 
@@ -140,7 +140,7 @@ Checked on 2026-12-20 with Windows 11, Python 3.14.7 and synthetic data. The aut
 
 **Close is not the same as correct.** With local E5, searching 資料如何備援 ranks login fallback #25 first. The page labels it a search result and asks readers to check its status and source. On the 24-case retrieval benchmark, filter then rank finds the right first result in 15 cases and a right result in the top five in 21, above the floor of 20.
 
-Of 98 tests, 93 pass and 5 are skipped. With E5, Qwen and the v0.1.0 Python set, all 98 pass. Bandit (`-lll`) reports no high-severity issue and `node --check knowledgeql/web/app.js` passes. [CI](../.github/workflows/ci.yml) adds an Ubuntu, Python 3.14 environment that installs the v0.1.0 wheel with a pinned SHA-256 and runs `ReleaseFileTests`. That test has run locally on its own.
+Of 98 tests, 93 pass and 5 are skipped. With E5, Qwen and the v0.1.0 Python set, all 98 pass. Bandit (`-lll`) reports no high-severity issue and `node --check knowledgeql/web/app.js` passes. [CI](../.github/workflows/ci.yml) adds an Ubuntu, Python 3.14 environment that installs the v0.1.0 wheel with a pinned SHA-256 and runs `ReleaseFileTests`. That test has run locally on its own and passed in [GitHub Actions](https://github.com/MarkHungBuddha/KnowledgeQL/actions/runs/50542875872) on 2026-12-20.
 
 The page stayed read-only for B4. An optional web import was added afterwards.
 

@@ -88,7 +88,7 @@ bandit -r knowledgeql scripts
 | 舊檔唯讀 | v0.1 檔案拒絕 `import`、`reject`、`confirm-legacy`；`import` 不會呼叫模型；查詢結果和檔案雜湊值不變 | 通過 |
 | 模型請求 | 轉換後未確認的記憶不會出現在送給本機模型的請求，確認後才會出現 | 通過 |
 | 明文提示 | `check`、`upgrade-plan`、`upgrade` 在 stderr 或 JSON 說明舊檔與備份仍有明文；舊檔的待審草稿不會帶到新檔 | 通過 |
-| 實際發行版 | 用安裝 v0.1.0 wheel 的虛擬環境執行 `demo` 建檔，轉換後再用 v0.1.0 查詢新檔，結果和新版相同。需設定 `KNOWLEDGEQL_V010_PYTHON`，B4 已加入 CI 步驟，尚未在 GitHub Actions 執行 | 通過（本機） |
+| 實際發行版 | 用安裝 v0.1.0 wheel 的虛擬環境執行 `demo` 建檔，轉換後再用 v0.1.0 查詢新檔，結果和新版相同。需設定 `KNOWLEDGEQL_V010_PYTHON`，B4 已加入 CI 步驟，2026-12-20 在 [GitHub Actions](https://github.com/MarkHungBuddha/KnowledgeQL/actions/runs/50542875872) 執行 | 通過（本機、CI） |
 
 全部 76 項測試通過，5 項跳過：E5、本機模型和 v0.1.0 發行版測試需要另外設定。設定 `KNOWLEDGEQL_V010_PYTHON` 後，發行版測試也通過。
 
@@ -140,7 +140,7 @@ bandit -r knowledgeql scripts
 
 **語意相近不代表答對。** 用本機 E5 搜尋「資料如何備援」，第一筆是登入備援 #25。畫面標為搜尋結果，提醒讀者核對狀態和來源。既有 24 題檢索基準先篩選再排序，第一筆命中 15 題，前五筆命中 21 題，通過 20 題門檻。
 
-一般測試共 98 項，通過 93 項、跳過 5 項。設定 E5、Qwen 和 v0.1.0 Python 後，98 項全部通過。Bandit（`-lll`）沒有高嚴重度問題，`node --check knowledgeql/web/app.js` 通過。[CI](../.github/workflows/ci.yml) 已加入 Ubuntu、Python 3.14 的獨立環境，安裝指定 SHA-256 的 v0.1.0 wheel 後執行 `ReleaseFileTests`。這項測試已在本機單獨跑過，GitHub Actions 尚未執行。
+一般測試共 98 項，通過 93 項、跳過 5 項。設定 E5、Qwen 和 v0.1.0 Python 後，98 項全部通過。Bandit（`-lll`）沒有高嚴重度問題，`node --check knowledgeql/web/app.js` 通過。[CI](../.github/workflows/ci.yml) 已加入 Ubuntu、Python 3.14 的獨立環境，安裝指定 SHA-256 的 v0.1.0 wheel 後執行 `ReleaseFileTests`。這項測試已在本機單獨跑過，2026-12-20 也在 [GitHub Actions](https://github.com/MarkHungBuddha/KnowledgeQL/actions/runs/50542875872) 通過。
 
 A5 五人試用尚未進行。B4 驗收時網頁維持唯讀。後續另加了選用的網頁匯入功能。
 
