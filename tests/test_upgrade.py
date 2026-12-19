@@ -72,7 +72,7 @@ class UpgradeTests(unittest.TestCase):
         source.write_text("Use Redis.", encoding="utf8")
         with patch("knowledgeql.write.extract") as model:
             with self.assertRaisesRegex(ValueError, "read-only"):
-                write.stage(self.old, source, 7, "test", 8080)
+                write.preview(self.old, source, 7, "test", 8080)
             model.assert_not_called()
         for change in (lambda: write.reject(self.old, 1),
                        lambda: upgrade.confirm_legacy(self.old, None)):
@@ -201,8 +201,9 @@ class UpgradeTests(unittest.TestCase):
 
         def prompt():
             with local_chat('{"claims": []}') as (port, requests):
+                confirm = write.preview(self.new, source, 7, "test", port)["confirm"]
                 with self.assertRaises(ValueError):
-                    write.stage(self.new, source, 7, "test", port)
+                    write.stage(self.new, source, 7, "test", port, confirm)
             return json.dumps(requests, ensure_ascii=False)
 
         sent = prompt()
@@ -291,15 +292,17 @@ class ReleaseFileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             old, new = Path(tmp) / "release.db", Path(tmp) / "new.db"
             released = [os.environ["KNOWLEDGEQL_V010_PYTHON"], "-I", "-m", "knowledgeql"]
+            # The released package needs no encoder here; keep this run's E5 setting away.
+            env = {k: v for k, v in os.environ.items() if not k.startswith("KNOWLEDGEQL_")}
             made = subprocess.run([*released, "--db", str(old), "demo"], capture_output=True,
-                                  text=True, timeout=60)
+                                  text=True, timeout=60, env=env)
             self.assertEqual(made.returncode, 0, made.stderr)
             self.assertEqual(upgrade.check(old)["format"], "v0.1")
             result = upgrade.convert(old, upgrade.plan(old), new)
             self.assertEqual(result["before"], result["after"])
             sql = "SELECT id, content, status FROM memories ORDER BY id"
             back = subprocess.run([*released, "--db", str(new), "query", sql],
-                                  capture_output=True, text=True, timeout=60)
+                                  capture_output=True, text=True, timeout=60, env=env)
             self.assertEqual(back.returncode, 0, back.stderr)
             self.assertEqual(json.loads(back.stdout), KnowledgeQL(new).query_memory(sql))
 

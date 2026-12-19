@@ -91,3 +91,21 @@ Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_
 | Released package | A virtual environment with the v0.1.0 wheel creates a file with `demo`; after conversion v0.1.0 queries the new file with the same result. Needs `KNOWLEDGEQL_V010_PYTHON`; CI does not run it yet | Pass (local) |
 
 All 76 tests pass with 5 skipped: E5, local-model and released-package tests need extra setup. With `KNOWLEDGEQL_V010_PYTHON` set, the released-package test passes too.
+
+## v0.2 B2: import preview
+
+Checked on 2026-12-20 with Windows 11 and Python 3.14.7. The tests are in [test_import_preview.py](../tests/test_import_preview.py). They plant six values: a key, an internal IP, an internal URL, a customer code, text masked by hand and an IP inside an existing memory.
+
+| Check | Method | Result |
+| --- | --- | --- |
+| Cancel | Preview only, or confirm with a wrong digest or different rules: the local model server gets 0 requests, 0 drafts, and the database file bytes are unchanged | Pass |
+| Preview | Shows the masked source, counts per kind, positions (line and length), the 3 existing candidates and the destination URL; no planted value appears anywhere in it | Pass |
+| Confirmed send | Model requests, drafts, encoder input, errors and logging contain no planted value; in the database file only the memory that existed before the import still holds its original value | Pass |
+| Existing candidates | The IP in an existing memory reaches the request as `[IP-2]` | Pass |
+| Model output | A reply containing an original value, a new private IP or a candidate's original value is not saved, and the error does not repeat it | Pass |
+| CLI | Rule files, a first run that only previews and a confirmed second run; dropping a rule file refuses to send; stdout, stderr and requests hold no planted value | Pass |
+| Local model | Two-step import, approval and query with Qwen2.5-0.5B on llama.cpp and E5 | Pass |
+
+All 85 tests pass with none skipped (local E5, Qwen and the released v0.1.0 package included).
+
+**Limits:** the rules are patterns and cannot catch everything, such as names or project titles with no fixed format; add those with `--masks`. The web page has no import yet; a future web import must use the same [redact.py](../knowledgeql/redact.py).

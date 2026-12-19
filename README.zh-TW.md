@@ -88,7 +88,7 @@ knowledgeql --db sample.db evidence 2
 
 ## 匯入與審核記憶
 
-只有本機 CLI 提供寫入指令，MCP 工具全都只能讀取。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。KnowledgeQL 會將原文和**所選群組目前有效的全部記憶**送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+只有本機 CLI 提供寫入指令，MCP 工具全都只能讀取。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。確認預覽後，KnowledgeQL 才會把遮蔽後的原文，以及**所選群組目前有效的全部記憶**（同樣遮蔽過）送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
 
 若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
 
@@ -104,9 +104,16 @@ python scripts/download_e5.py
 knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
 knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
+knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080 --confirm PREVIEW_SHA256
 knowledgeql --db team.db review
 knowledgeql --db team.db review 1
 ```
+
+第一次執行 `import` 不會送出或儲存任何資料，只會列出遮蔽後的原文、每處遮蔽的位置（行號和字數，不顯示原值）、會一起送出的既有記憶、目的地網址和模型，以及確認碼 `confirm`。把 PREVIEW_SHA256 換成這個確認碼，才會真正送出。檔案、規則或群組有變動時，確認碼就對不上，程式不會送出任何資料。要取消，不執行第二道指令即可。
+
+遮蔽在送出或儲存之前完成，全程只在記憶體中處理。原值會換成 `[KEY-1]`、`[IP-1]`、`[URL-1]`、`[CODE-1]`、`[MASK-1]` 這類代號，同一個值一律用同一個代號。內建規則涵蓋常見的金鑰與權杖格式、私鑰、JWT、`password=`、`token:`、`密碼：` 後面的值、32 字元以上英數混合的字串、IPv4 和 IPv6 位址，以及內部位址：私有 IP、localhost、單段主機名稱、`.internal`、`.corp`、`.lan`、`.local` 等後綴和 UNC 路徑。自訂規則寫在檔案裡，一行一筆，`#` 開頭是註解：`--codes` 放客戶代碼的正規表示式，`--masks` 放要遮蔽的固定文字，`--domains` 放內部網域後綴。規則用檔案提供，敏感字串才不會留在 shell 歷史。兩道指令要帶相同的規則檔。規則偏向多遮，但終究只是比對樣式，請檢查預覽，漏掉的內容加進 `--masks`。
+
+草稿、原始紀錄、記憶、關鍵字索引和向量模型都只會拿到遮蔽後的文字，原值不會存檔。模型輸出如果出現疑似金鑰、位址、客戶代碼或任何原值，整批都不會儲存。
 
 每次匯入一份非空白的 UTF-8 文件或對話紀錄，上限 64 KiB，最多拆成 32 筆記憶。原文和既有記憶加總後須能放進模型的上下文。請核對審核編號、原文、逐字引文、類型、目標編號、舊值和逐行差異。引文能確認文字出處，主張是否符合原意仍要人工判斷。
 

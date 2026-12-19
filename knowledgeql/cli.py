@@ -11,7 +11,7 @@ import typer
 from .embedding import LocalE5
 from .service import KnowledgeQL
 from .transpiler import MAX_SQL_CHARS
-from . import upgrade, write
+from . import redact, upgrade, write
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_enable=False,
                   help="Query and review local memory, or serve read-only MCP tools.")
@@ -96,11 +96,31 @@ def init(ctx: typer.Context, theme: str = "General"):
     emit(write.create_database, ctx.obj.path, theme)
 
 
+RULE_FILE = dict(exists=True, dir_okay=False, readable=True)
+
+
 @app.command("import")
 def import_file(ctx: typer.Context, file: Path, llm: str = typer.Option(...),
-                group: int = 1, port: int = 8080):
-    """Stage a UTF-8 document using a local chat server. No memory is published."""
-    emit(write.stage, ctx.obj.path, file, group, llm, port)
+                group: int = 1, port: int = 8080,
+                confirm: str | None = typer.Option(
+                    None, "--confirm", help="Digest from the preview. Without it nothing is sent."),
+                codes: Path | None = typer.Option(
+                    None, "--codes", **RULE_FILE, help="Customer-code regular expressions, one per line."),
+                masks: Path | None = typer.Option(
+                    None, "--masks", **RULE_FILE, help="Exact text to mask, one per line."),
+                domains: Path | None = typer.Option(
+                    None, "--domains", **RULE_FILE, help="Internal domain suffixes, one per line.")):
+    """Preview a masked UTF-8 document, then stage it with --confirm. No memory is published."""
+    def run():
+        rules = redact.Rules.from_files(codes, masks, domains)
+        if confirm is None:
+            result = write.preview(ctx.obj.path, file, group, llm, port, rules)
+            typer.echo(f"Nothing was sent. Masked: {result['masked'] or 'none'}. "
+                       f"Would send {len(result['candidates'])} existing memories to "
+                       f"{result['destination']['url']}.", err=True)
+            return result
+        return write.stage(ctx.obj.path, file, group, llm, port, confirm, rules)
+    emit(run)
 
 
 @app.command()

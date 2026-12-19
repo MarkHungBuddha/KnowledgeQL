@@ -66,8 +66,9 @@ class WriteTests(unittest.TestCase):
 
     def stage(self, *items):
         self.file.write_text("\n".join(c.quote for c in items), encoding="utf8")
+        confirm = write.preview(self.path, self.file, 7, "test", 8080)["confirm"]
         with patch("knowledgeql.write.extract", return_value=items):
-            result = write.stage(self.path, self.file, 7, "test", 8080)
+            result = write.stage(self.path, self.file, 7, "test", 8080, confirm)
         return write.review(self.path, result["review_id"])
 
     def approve(self, draft, encoder=Fixed()):
@@ -128,12 +129,12 @@ class WriteTests(unittest.TestCase):
         self.assertEqual((item["action"], item["target_id"]), ("DUPLICATE", 9))
         self.file.write_bytes(b" ")
         with self.assertRaises(ValueError):
-            write.stage(self.path, self.file, 7, "test", 8080)
+            write.preview(self.path, self.file, 7, "test", 8080)
 
     def test_bom_counts_towards_size_limit(self):
         self.file.write_bytes(b"\xef\xbb\xbf" + b"x" * 65534)
         with patch("knowledgeql.write.extract") as llm, self.assertRaisesRegex(ValueError, "64 KiB"):
-            write.stage(self.path, self.file, 7, "test", 8080)
+            write.stage(self.path, self.file, 7, "test", 8080, "x")
         llm.assert_not_called()
 
     def test_private_database_and_no_overwrite(self):
@@ -211,7 +212,10 @@ class WriteTests(unittest.TestCase):
     def test_cli_with_local_http(self):
         self.file.write_bytes("SQLite".encode())
         with local_chat(json.dumps({"claims": [claim("SQLite").model_dump()]})) as (port, requests):
-            self.cli("import", str(self.file), "--group", "7", "--llm", "test", "--port", str(port))
+            args = ("import", str(self.file), "--group", "7", "--llm", "test", "--port", str(port))
+            shown = self.cli(*args)
+            self.assertEqual((shown["sent"], requests), (False, []))
+            self.cli(*args, "--confirm", shown["confirm"])
         endpoint, request = requests[0]
         self.assertEqual(endpoint, "/v1/chat/completions")
         self.assertEqual(request["response_format"]["type"], "json_schema")
@@ -242,8 +246,9 @@ class WriteTests(unittest.TestCase):
         path = self.path.with_name("local.db")
         self.cli("init", path=path)
         self.file.write_text("We chose SQLite. We might try DuckDB.", encoding="utf8")
-        self.cli("import", str(self.file), "--llm", os.getenv("KNOWLEDGEQL_LLM", "qwen"),
-                 "--port", os.environ["KNOWLEDGEQL_LLM_PORT"], path=path)
+        args = ("import", str(self.file), "--llm", os.getenv("KNOWLEDGEQL_LLM", "qwen"),
+                "--port", os.environ["KNOWLEDGEQL_LLM_PORT"])
+        self.cli(*args, "--confirm", self.cli(*args, path=path)["confirm"], path=path)
         draft = self.cli("review", "1", path=path)
         self.assertEqual([i["type"] for i in draft["changes"]], ["DECISION", "PROPOSAL"])
         model = os.environ["KNOWLEDGEQL_E5_DIR"]

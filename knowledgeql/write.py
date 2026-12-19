@@ -13,6 +13,7 @@ from unicodedata import normalize
 from . import initialize, load_vec
 from .embedding import Encoder, LocalE5, vector
 from .extraction import Claim, extract
+from .redact import LABELS, Rules, Table
 from .upgrade import require_writable
 
 REVIEWS = """
@@ -134,30 +135,74 @@ def changes(source: str, current: list[dict], claims: list[Claim]) -> list[dict]
     return result
 
 
-def stage(path: Path, file: Path, group: int, model: str, port: int) -> dict:
+def _read(file: Path) -> str:
     with file.open("rb") as stream:
         data = stream.read(65537)
     if len(data) > 65536:
         raise ValueError("Source exceeds 64 KiB including any UTF-8 BOM")
-    source = data.decode("utf-8-sig")
+    try:
+        source = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("Expected nonempty UTF-8 text up to 64 KiB") from None
     if not source.strip() or "\x00" in source:
         raise ValueError("Expected nonempty UTF-8 text up to 64 KiB")
-    now = int(time.time())
+    return source
+
+
+def _prepare(path, file, group, model, port, rules):
+    """Mask the source and candidates in memory. Nothing is sent or stored here."""
+    if not model.strip() or not 1 <= port <= 65535:
+        raise ValueError("Expected a local model name and TCP port")
+    source = _read(file)
     with _connect(path) as db:
         require_writable(db)  # before anything reaches the model
-        current, snapshot = _snapshot(db, group, now)
-    claims = extract(source, current, model, port)
-    payload = _json(dict(source=source, group_id=group, model=model, recorded_at=now,
-                         nonce=token_hex(16),
-                         snapshot=snapshot, changes=changes(source, current, claims)))
+        current, snapshot = _snapshot(db, group, int(time.time()))
+    table = Table(rules or Rules())
+    masked = table.apply(source)
+    candidates = [{**m, "content": table.apply(m["content"], f"memory {m['id']}")}
+                  for m in current]
+    preview = dict(
+        group_id=group, snapshot=snapshot, source=masked, masked=table.summary(),
+        findings=table.findings, candidates=candidates,
+        destination=dict(url=f"http://127.0.0.1:{port}/v1/chat/completions", model=model),
+    )
+    return preview, _hash(_json(preview)), table
+
+
+def preview(path: Path, file: Path, group: int, model: str, port: int,
+            rules: Rules | None = None) -> dict:
+    """Show what an import would send and to where, without sending or saving anything."""
+    shown, confirm, _ = _prepare(path, file, group, model, port, rules)
+    return {**shown, "sent": False, "saved": False, "confirm": confirm,
+            "next": "Check the masked source and the candidates. To send them, run the same "
+                    "import again with --confirm and this digest."}
+
+
+def stage(path: Path, file: Path, group: int, model: str, port: int, confirm: str,
+          rules: Rules | None = None) -> dict:
+    shown, digest, table = _prepare(path, file, group, model, port, rules)
+    if confirm != digest:
+        raise ValueError("The preview no longer matches; run import without --confirm and "
+                         "check it again. Nothing was sent.")
+    masked, candidates = shown["source"], shown["candidates"]
+    claims = extract(masked, candidates, model, port)
+    for claim in claims:
+        found = table.leaks(claim.content) or table.leaks(claim.quote)
+        if found:
+            raise ValueError("The model output contains text that looks like "
+                             + ", ".join(LABELS[k] for k in found) + "; nothing was saved")
+    now = int(time.time())
+    payload = _json(dict(source=masked, group_id=group, model=model, recorded_at=now,
+                         nonce=token_hex(16), masked=shown["masked"],
+                         snapshot=shown["snapshot"], changes=changes(masked, candidates, claims)))
     digest = _hash(payload)
     with _connect(path, write=True) as db:
         db.execute(REVIEWS)
-        if _snapshot(db, group, int(time.time()))[1] != snapshot:
+        if _snapshot(db, group, int(time.time()))[1] != shown["snapshot"]:
             raise ValueError("Group changed during extraction; import again")
         cursor = db.execute("INSERT INTO memory_reviews(payload,digest,state) VALUES (?,?,'PENDING')",
                             (payload, digest))
-        return {"review_id": cursor.lastrowid, "state": "PENDING"}
+        return {"review_id": cursor.lastrowid, "state": "PENDING", "masked": shown["masked"]}
 
 
 def _review(db, review_id):

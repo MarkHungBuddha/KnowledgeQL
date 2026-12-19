@@ -88,7 +88,7 @@ The query returns `{"columns":["id","content"],"rows":[[2,"SQLite"]]}`. Run `pyt
 
 ## Import and review memories
 
-Only the local CLI writes to the database. All MCP tools are read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. KnowledgeQL sends the source and **all currently valid memories in the selected group** to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+Only the local CLI writes to the database. All MCP tools are read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. After you confirm a preview, KnowledgeQL sends the masked source and **all currently valid memories in the selected group**, also masked, to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
 
 For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
 
@@ -104,9 +104,16 @@ python scripts/download_e5.py
 knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
 knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
+knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080 --confirm PREVIEW_SHA256
 knowledgeql --db team.db review
 knowledgeql --db team.db review 1
 ```
+
+The first `import` sends and saves nothing. It prints the masked source, where each masked value was (line and length, never the value), the existing memories that would go with it and the destination URL and model, plus a `confirm` digest. Replace PREVIEW_SHA256 with that digest to send it. If the file, the rules or the group change, the digest no longer matches and nothing is sent; to cancel, just don't run the second command.
+
+Masking happens in memory before anything is sent or stored. Values become placeholders such as `[KEY-1]`, `[IP-1]`, `[URL-1]`, `[CODE-1]` and `[MASK-1]`, and the same value always gets the same placeholder. Built-in rules cover common key and token formats, private keys, JWTs, values after `password=`, `token:` or `密碼：`, mixed letter-and-digit strings of 32 or more characters, IPv4 and IPv6 addresses, and internal addresses: private IPs, localhost, single-label hosts, `.internal`, `.corp`, `.lan`, `.local` and similar suffixes, and UNC paths. Add your own with files of one entry per line, `#` for comments: `--codes` takes customer-code regular expressions, `--masks` exact text to mask and `--domains` internal domain suffixes. Use files rather than command-line text so the values stay out of shell history. Pass the same files to both commands. The rules lean toward masking too much, but they are only patterns: check the preview and add anything they miss to `--masks`.
+
+Drafts, raw logs, memories, the keyword index and the encoder only ever see the masked text; the original values are not stored. If the model output contains anything that looks like a key, an address or a customer code, or one of the original values, nothing is saved.
 
 Import accepts one nonempty UTF-8 document or transcript up to 64 KiB and at most 32 claims. Keep the whole request within the model context. Review the returned ID, source, exact quotes, types, targets, before values and line diffs. An exact quote proves the text exists, not that the claim follows from it.
 
