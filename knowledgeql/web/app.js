@@ -1,4 +1,4 @@
-import { sourceIndex, sourceName, originalLink, localOriginal, description } from "./sources.js";
+import { sourceIndex, sourceName, originalLink, localOriginal, description, stamp, timeNode } from "./sources.js";
 import { importPage, reviewPage } from "./import.js";
 
 // KnowledgeQL browser. Plain ES module, no dependencies, builds DOM nodes without innerHTML.
@@ -80,19 +80,33 @@ function icon(name) {
 
 // ---------- Formatting ----------
 
-// Stored times are UTC Unix seconds. Dates are shown in UTC to match VALID_AT.
+// VALID_AT still takes UTC dates. The browser converts timestamps for display only.
 function day(ts) {
-  return ts === null || ts === undefined ? "" : new Date(ts * 1000).toISOString().slice(0, 10);
+  return stamp(ts).slice(0, 10);
 }
 
 function period(m) {
-  if (m.valid_to) return `${day(m.valid_from)} – ${day(m.valid_to)}`;
-  return `${day(m.valid_from)} 起`;
+  const unsure = m.effective_basis === "unknown" ? "（待確認）" : "";
+  if (m.valid_to) return `${day(m.valid_from)}${unsure} – ${day(m.valid_to)}`;
+  return `${day(m.valid_from)} 起${unsure}`;
+}
+
+// Why the start date is what it is. Timestamps are nodes so the zone switch can redraw them.
+function basisLine(m) {
+  const at = m.approved_at != null ? timeNode(h, m.approved_at) : null;
+  const zone = m.effective_timezone ? "UTC" + m.effective_timezone : "";
+  let parts;
+  if (m.effective_basis === "stated") parts = [`生效日依紀錄補登${zone ? "（" + zone + "）" : ""}`, at && [" · 核准於 ", at]];
+  else if (m.effective_basis === "unknown") parts = ["生效日待確認，暫以", at ? ["核准時間 ", at] : "記錄時間", " 計"];
+  else if (m.effective_basis === "legacy") parts = ["舊資料：生效時間取自寫入時間，尚未確認"];
+  else if (m.effective_basis === "approved") parts = ["核准時生效", at && [" · 核准於 ", at]];
+  else return null;
+  return h("p", { class: "basis" }, parts);
 }
 
 function monthLabel(ts) {
-  const d = new Date(ts * 1000);
-  return `${d.getUTCFullYear()} 年 ${d.getUTCMonth() + 1} 月`;
+  const [year, month] = day(ts).split("-");
+  return `${year} 年 ${Number(month)} 月`;
 }
 
 function stateLabel(m) {
@@ -287,7 +301,9 @@ function changeText(change) {
   const type = TYPE[change.memory.type];
   return {
     added: `新增${type}`,
-    replaced: `${type}更新`,
+    replaced: `取代舊${type}`,
+    corrected: `更正${type}`,
+    accepted: `提案 #${change.proposal_id} 通過`,
     archived: `${type}封存`,
     expired: `${type}失效`,
     superseded: `${type}被取代`,
@@ -299,10 +315,19 @@ function feedItem(change) {
   const was = change.previous
     ? h("div", { class: "was" }, "取代 ", idTag(change.previous.id), " ", h("s", { text: change.previous.content }))
     : null;
+  // A backdated entry was approved on a different day than it takes effect.
+  const backdated = change.effective_at != null && change.at != null && day(change.effective_at) !== day(change.at);
+  const when = backdated
+    ? `${day(change.at).slice(5)} 核准 · 自 ${day(change.effective_at)} 起生效`
+    : day(change.at);
   return h("li", { class: `k-${change.kind}` },
     h("a", { href: `#/memories/${m.id}` },
-      h("div", { class: "when" }, `${day(change.at)} · ${changeText(change)} · ${m.theme.name}`),
+      h("div", { class: "when" }, `${when} · ${changeText(change)} · ${m.theme.name}`),
       h("div", { class: "what" }, m.content, " ", idTag(m.id)),
+      change.kind === "corrected" && h("div", { class: "was", text: (change.old_content !== m.content
+        ? "更正前「" + change.old_content + "」。"
+        : change.old_from != null && change.new_from != null ? "生效日由 " + day(change.old_from) + " 改為 " + day(change.new_from) + "。" : "")
+        + "更正原因：" + change.reason }),
       was));
 }
 
@@ -341,6 +366,20 @@ function title(text) {
 
 // ---------- Pages ----------
 
+function indexCoverage(index, source) {
+  if (!index?.total || source?.demo) return null;
+  const { total, indexed, pending } = index;
+  const summary = `全庫 ${total} 筆記憶中，${indexed} 筆已有向量索引`;
+  if (!pending) return h("p", { class: "index-coverage", text: summary + "。" });
+  return h("div", { class: "index-coverage" },
+    h("span", { text: summary + `，${pending} 筆待補。` }),
+    source?.can_rebuild && h("details", {},
+      h("summary", { text: "如何補建向量索引？" }),
+      h("p", { text: "在終端機執行下列指令，將 team.db 和 .venv/e5 換成資料庫與本機 E5 的實際路徑。" }),
+      h("code", { text: "knowledgeql --db team.db --model .venv/e5 rebuild-index" }),
+      h("p", { text: "舊版轉入的記憶須先確認才能補建。補建後請重新整理頁面。若要啟用語意排序，請用 --model 指定同一個 E5 目錄再啟動網頁。" })));
+}
+
 async function homePage() {
   const data = await api("/api/overview");
   const t = data.totals;
@@ -358,7 +397,7 @@ async function homePage() {
         ? h("ul", { class: "digest" }, theme.current_decisions.map((m) =>
           h("li", {}, h("a", { href: `#/memories/${m.id}` },
             h("span", { class: "bullet", "aria-hidden": "true" }), h("span", { class: "text" }, m.content, " ", idTag(m.id)),
-            h("span", { class: "since", text: `${day(m.valid_from)} 起` })))))
+            h("span", { class: "since", text: `${day(m.valid_from)} 起${m.effective_basis === "unknown" ? "（待確認）" : ""}` })))))
         : h("p", { class: "empty-line", text: "這個主題還沒有現行決策。" }),
       extra.length ? h("a", { class: "digest-more", href: `#/themes/${theme.id}`, text: `另有 ${extra.join("、")}` }) : null);
   });
@@ -372,6 +411,7 @@ async function homePage() {
         h("li", {}, h("b", { text: t.history }), "個舊版本"),
         h("li", {}, h("b", { text: t.themes }), "個主題"),
         h("li", {}, "最後變更 ", h("b", { text: day(t.updated_at) }))),
+      indexCoverage(data.index, data.source),
       h("p", { class: "notice" }, data.source.demo
         ? "點開記憶就能查看版本沿革和原文摘錄。"
         : (data.source.retention === "full" ? "這份資料庫保留全文，網頁只顯示摘錄。" : "這份資料庫只保留來源參照和核對過的摘錄。")
@@ -399,9 +439,9 @@ function browseTitle(f) {
 
 function browseLede(f, data) {
   if (data.mode === "semantic") return "本機 E5 依語意相近程度排列篩選後的所有項目。這些搜尋結果可能與問題無關，請核對狀態和來源。";
-  if (f.q && mode.value === "semantic") return [...data.query].length <= 2
-    ? "一、兩個字的查詢採用關鍵字搜尋，逐字比對。"
-    : "這次無法用 E5 排序，已改用關鍵字搜尋。";
+  if (data.fallback === "short") return "一、兩個字的查詢採用關鍵字搜尋，逐字比對。";
+  if (data.fallback === "pending") return "這次搜尋範圍內有記憶尚未建立向量索引，已改用關鍵字搜尋，以免漏掉這些記憶。";
+  if (data.fallback === "encoder") return "這次無法用 E5 排序，已改用關鍵字搜尋。";
   if (f.q) return "比對記憶內容中的關鍵字。多個關鍵字以空格分開時，每個都要出現。";
   if (f.type === "DECISION" && f.status === "CURRENT") return "目前有效、已經拍板的決策。提案和舊版本不在這裡。";
   if (f.type === "PROPOSAL") return "提過但還沒核准的想法。提案不是決策，通過前不應照著做。";
@@ -479,7 +519,8 @@ async function browsePage() {
   fill(
     h("header", { class: "page-head" },
       h("h1", { tabindex: "-1", text: browseTitle(f) }),
-      h("p", { class: "lede", text: browseLede(f, data) })),
+      h("p", { class: "lede", text: browseLede(f, data) }),
+      indexCoverage(data.index ?? shell?.index, shell?.source)),
     h("div", { class: "filters" }, typeSeg, statusSeg, themeSelect),
     data.items.length
       ? h("p", { class: "result-meta", "aria-live": "polite",
@@ -539,6 +580,12 @@ function callout(m, history) {
         current && current.id !== next ? ["目前有效的是 ", h("a", { href: `#/memories/${current.id}`, text: `#${current.id} ${current.content}` }), "。"] :
           current ? ["現行內容：", h("a", { href: `#/memories/${current.id}`, text: current.content }), "。"] : null));
   }
+  const accepted = m.events?.find(e => e.proposal_id === m.id);
+  if (accepted) {
+    return h("div", { class: "callout c-current" }, icon("check"),
+      h("div", {}, "提案已通過，原提案已封存。請查看",
+        h("a", { href: "#/memories/" + accepted.memory_id, text: "決策 #" + accepted.memory_id }), "。"));
+  }
   if (m.state === "archived") {
     return h("div", { class: "callout c-old" }, icon("history"),
       h("div", {}, h("strong", { text: "已封存。" }), `${day(m.valid_to)} 起不再有效，紀錄保留供追溯。`));
@@ -589,7 +636,7 @@ async function sourcesPage(id) {
     h("header", { class: "source-head" },
       h("h1", { tabindex: "-1", text: sourceName(s) }),
       h("p", { class: "lede", text: description(s.metadata) || "未填來源資訊，無法確認討論或發布日期。" }),
-      h("p", { class: "fine", text: "收錄日期 " + day(s.recorded_at) + (s.reference ? " · " + s.reference : "") }),
+      h("p", { class: "fine" }, "收錄時間 ", timeNode(h, s.recorded_at), s.reference ? " · " + s.reference : ""),
       originalLink(h, s.metadata) || h("p", { class: "fine", text: "沒有原文連結。" }),
       localOriginal(h, s.sha256)),
     groups.map(([label, matches]) => {
@@ -642,6 +689,16 @@ function historySection(history, selectedId) {
   return h("section", { class: "section", "aria-labelledby": "ver-title" },
     h("div", { class: "section-head" }, h("h2", { id: "ver-title", text: "版本沿革" }),
       h("span", { class: "meta", text: versions.length > 1 ? `${versions.length} 個版本` : "只有一個版本" })),
+    (history.events || []).map(e => h("article", { class: "citation" },
+      h("strong", { text: day(e.at) + (e.kind === "corrected" ? " 更正 #" + e.memory_id : " 提案通過") }),
+      e.kind === "corrected"
+        ? [h("p", { text: "原因：" + e.reason }),
+           (e.old_from ?? null) !== (e.new_from ?? null) && h("p", { text: "生效日由 "
+             + (e.old_from == null ? "未記錄" : day(e.old_from)) + " 改為 " + (e.new_from == null ? "未記錄" : day(e.new_from)) }),
+           e.old_content !== e.new_content && [h("p", { text: "更正前：" + e.old_content }),
+             h("p", { text: "更正後：" + e.new_content })]]
+        : h("p", {}, h("a", { href: "#/memories/" + e.proposal_id, text: "原提案 #" + e.proposal_id }),
+          " → ", h("a", { href: "#/memories/" + e.memory_id, text: "決策 #" + e.memory_id })))),
     versions.length > 1
       ? h("ol", { class: "versions" }, versions.map((v, i) => {
         const selected = v.id === selectedId;
@@ -684,6 +741,7 @@ async function memoryPage(id) {
         h("div", { class: "chips" }, typeChip(m.type), stateTag(m)),
         h("h1", { tabindex: "-1", text: m.content }),
         callout(m, history),
+        basisLine(m),
         excerptSection(excerpt),
         historySection(history, m.id)),
       h("aside", { class: "side", "aria-label": "屬性" },
@@ -703,7 +761,7 @@ async function changesPage() {
   fill(
     h("header", { class: "page-head" },
       h("h1", { tabindex: "-1", text: "最近變更" }),
-      h("p", { class: "lede", text: "依生效日排列的新增、更新與封存。「更新」代表新版本取代了舊版本。" })),
+      h("p", { class: "lede", text: "依核准時間排列的新增、更新與封存。「更新」代表新版本取代了舊版本。" })),
     data.changes.length
       ? h("div", { class: "changes" }, months.map((g) => [
         h("h2", { class: "month", text: g.label }), h("ul", { class: "feed" }, g.items.map(feedItem))]))
@@ -730,7 +788,7 @@ async function render() {
     let match;
     if (path === "/import" && shell?.source.imports) {
       title("匯入草稿");
-      page = () => fill(importPage(shell.themes, h, shell.source.review));
+      page = () => fill(importPage(shell.themes, h, shell.source, TYPE));
     } else if (shell?.source.review && (match = path.match(/^\/reviews(?:\/([1-9]\d{0,14}))?$/))) {
       title("待審草稿");
       page = async () => {
@@ -774,6 +832,23 @@ function searchFor(q, { replace }) {
   }
   go(browseHref({ ...base, q }), { replace: replace && Boolean(f && f.q) });
 }
+
+const ZONE_KEY = "knowledgeql.timezone";
+try {
+  const saved = localStorage.getItem(ZONE_KEY);
+  if (saved && [...$("#timezone").options].some((o) => o.value === saved)) $("#timezone").value = saved;
+} catch { /* storage may be blocked */ }
+
+$("#timezone").addEventListener("change", () => {
+  try { localStorage.setItem(ZONE_KEY, $("#timezone").value); } catch { /* ignore */ }
+  const { path } = parseRoute();
+  // Avoid replacing an open editor, a source filter or a locally selected file.
+  if (/^\/(import|reviews|sources)(\/|$)/.test(path)) {
+    for (const node of main.querySelectorAll("time[data-ts]")) node.textContent = stamp(Number(node.dataset.ts));
+  } else {
+    render();
+  }
+});
 
 mode.addEventListener("change", () => {
   if (currentBrowse()?.q) render();

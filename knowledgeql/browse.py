@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import upgrade, write
 from .embedding import LocalE5
+from .redact import Rules
 from .service import KnowledgeQL
 from .sources import InvalidSource
 from .web_import import ExpiredPreview, Imports
@@ -123,6 +124,7 @@ def route(service: KnowledgeQL, path: str, params: dict, source: dict) -> dict:
 class PreviewServer(ThreadingHTTPServer):
     daemon_threads = True
     imports: Imports | None = None
+    rules: Rules | None = None
 
     def __init__(self, service: KnowledgeQL, port: int, source: dict):
         self.source = source
@@ -235,7 +237,8 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         imports = self.server.imports
         review = self.server.source.get("review") and self.path in {
-            "/api/review/list", "/api/review/detail", "/api/review/approve", "/api/review/reject"}
+            "/api/review/list", "/api/review/detail", "/api/review/revise", "/api/review/approve",
+            "/api/review/reject"}
         if not review and (imports is None or self.path not in {
                 "/api/import/preview", "/api/import/confirm", "/api/import/cancel"}):
             return self._refuse()
@@ -259,13 +262,22 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(data.decode("utf8"))
             action = self.path.split("/")[-1]
             if review:
-                result = review_request(self.server.service, action, body)
+                rules = imports.rules if imports else self.server.rules
+                result = review_request(self.server.service, action, body, rules)
             else:
                 result = imports.run(self.server.service.path, action, body)
-        except write.QuoteMismatch:
-            return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Quote mismatch"})
-        except write.StaleReview:
-            return self._json(HTTPStatus.CONFLICT, {"error": "Stale review"})
+        except write.InvalidChange as exc:
+            if review or "changes" in body:  # Only the position and kind of the problem, never the text.
+                return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {
+                    "error": "Invalid change", "item": exc.index, "reason": exc.reason})
+            if isinstance(exc, write.QuoteMismatch):
+                return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Quote mismatch"})
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": "Import failed"})
+        except write.OverlapUnconfirmed as exc:
+            return self._json(HTTPStatus.CONFLICT, {"error": "Overlap unconfirmed",
+                                                    "affected": exc.affected})
+        except write.StaleReview as exc:
+            return self._json(HTTPStatus.CONFLICT, {"error": "Stale review", "delta": exc.delta})
         except InvalidSource:
             return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Invalid source details"})
         except ExpiredPreview:
@@ -282,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_PATCH = do_DELETE = do_OPTIONS = _refuse
 
 
-def review_request(service, action, body):
+def review_request(service, action, body, rules=None):
     """Only pending, masked drafts are visible. Never return raw logs or file references."""
     if action == "list" and body == {}:
         with write._connect(service.path) as db:
@@ -305,13 +317,19 @@ def review_request(service, action, body):
         if draft["state"] != "PENDING":
             raise ValueError
         fields = ("id", "digest", "group_id", "source", "recorded_at", "changes", "metadata")
-        return {name: draft.get(name) for name in fields}
+        return {**{name: draft.get(name) for name in fields},
+                "candidates": write.candidates(draft), "revisions": draft.get("revisions", 0)}
     digest = body.get("digest")
-    if (set(body) != {"id", "digest"} or not isinstance(digest, str)
+    expected = {"id", "digest", "changes"} if action == "revise" else {"id", "digest"}
+    # Approval may also confirm that past validity periods change. Only a literal true counts.
+    overlap = action == "approve" and body.get("overlap") is True
+    if (set(body) != expected | ({"overlap"} if overlap else set()) or not isinstance(digest, str)
             or not re.fullmatch("[0-9a-f]{64}", digest)):
         raise ValueError
+    if action == "revise":
+        return write.revise(service.path, key, digest, body["changes"], rules)
     if action == "approve":
-        return write.approve(service.path, key, digest, service.encoder)
+        return write.approve(service.path, key, digest, service.encoder, overlap=overlap)
     if action == "reject":
         return write.reject(service.path, key, digest=digest)
     raise ValueError
@@ -323,7 +341,8 @@ def missing_assets() -> list[str]:
 
 @contextmanager
 def open_browser_server(path: Path | None, model: Path | None, port: int, *,
-                        imports: Imports | None = None, review: bool = False):
+                        imports: Imports | None = None, review: bool = False,
+                        rules: Rules | None = None):
     """Only CLI arguments select the database and optional local encoder."""
     if path is None:
         if imports or review:
@@ -338,19 +357,23 @@ def open_browser_server(path: Path | None, model: Path | None, port: int, *,
     if (imports or review) and not info["writable"]:
         raise ValueError(upgrade.READ_ONLY)
     encoder = None
-    if (model is not None and info["dimensions"] == LocalE5.dimensions
-            and (review or info["counts"]["vectors"])):
+    if model is not None and info["dimensions"] == LocalE5.dimensions:
         with suppress(Exception):  # Missing optional dependencies or unusable model files.
             encoder = LocalE5(model)
     source = {"demo": False, "name": path.name, "format": info["format"],
               "retention": info.get("retention", "full"), "semantic": encoder is not None,
               "fallback": model is not None and encoder is None}
+    if info["writable"] and info["dimensions"] == LocalE5.dimensions:
+        source["can_rebuild"] = True
     if review:
         source["review"] = True
     with PreviewServer(KnowledgeQL(path, encoder), port, source) as server:
+        server.rules = rules or Rules()
         if imports:
             server.imports = imports
             source["imports"] = True
+            if imports.model is None:
+                source["manualOnly"] = True
         yield server
 
 

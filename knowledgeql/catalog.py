@@ -30,9 +30,13 @@ _ITEM = f"""
            (SELECT n.id FROM memories n WHERE n.supersedes_id = m.id
             ORDER BY n.valid_from, n.id LIMIT 1) AS superseded_by_id,
            (SELECT count(*) FROM memory_episode_links l WHERE l.memory_id = m.id) AS source_count,
-           {_CURRENT} AS is_current
+           {_CURRENT} AS is_current,
+           mt.basis, mt.stated, mt.timezone AS zone, mt.approved_at
     FROM memories m JOIN themes t ON t.id = m.group_id
+    LEFT JOIN __TIMES__ mt ON mt.memory_id = m.id
 """
+_NO_TIMES = """(SELECT NULL AS memory_id, NULL AS basis, NULL AS stated, NULL AS timezone,
+                   NULL AS approved_at WHERE 0)"""
 
 
 def _rows(path, sql, params=None):
@@ -71,6 +75,11 @@ def _item(row, now):
         "supersedes_id": row["supersedes_id"],
         "superseded_by_id": row["superseded_by_id"],
         "source_count": row["source_count"],
+        # legacy: written before effective dates were recorded, so valid_from is when it was saved.
+        "effective_basis": row["basis"] or "legacy",
+        "effective_date": row["stated"],
+        "effective_timezone": row["zone"],
+        "approved_at": row["approved_at"],
     }
 
 
@@ -111,6 +120,16 @@ def _check_filters(theme_id, memory_type, status):
         raise ValueError("Unknown status filter")
 
 
+def index_status(path: Path) -> dict:
+    """The vector row itself is the completion marker, including on pre-existing files."""
+    counts = _rows(path, """
+        SELECT count(*) AS total,
+               count((SELECT v.rowid FROM memories_vec v WHERE v.rowid=m.id)) AS indexed
+        FROM memories m
+    """)[0]
+    return counts | {"pending": counts["total"] - counts["indexed"]}
+
+
 def search_memories(path: Path, query: str = "", theme_id: int | None = None,
                     memory_type: str = "DECISION", status: str = "CURRENT",
                     limit: int = 50, *, encoder: Encoder | None = None) -> dict:
@@ -137,7 +156,9 @@ def search_memories(path: Path, query: str = "", theme_id: int | None = None,
 
     params["limit"] = limit + 1
     ranked = None
+    fallback = "short" if encoder is not None and query else None
     if encoder is not None and len(query) > 2:
+        fallback = "encoder"
         # Score only eligible memories. A missing vector sorts first so even a
         # small LIMIT detects incomplete coverage and preserves keyword search.
         try:
@@ -159,9 +180,12 @@ def search_memories(path: Path, query: str = "", theme_id: int | None = None,
         results = [items[r["id"]] for r in ranked]
         terms = []
         mode = "semantic"
+        fallback = None
     else:
+        if ranked:
+            fallback = "pending"
         base.extend(_keyword_clauses(terms, params))
-        rows = _rows(path, f"""{_ITEM} {where(status_clause, type_clause)}
+        rows = _rows(path, f"""{_item_sql(path)} {where(status_clause, type_clause)}
             ORDER BY is_current DESC, {_TYPE_ORDER}, m.valid_from DESC, m.id DESC LIMIT :limit""", params)
         results = [_item(r, now) for r in rows]
         mode = "keyword"
@@ -177,7 +201,7 @@ def search_memories(path: Path, query: str = "", theme_id: int | None = None,
         "query": query,
         "terms": terms,
         "filters": {"theme_id": theme_id, "type": memory_type, "status": status},
-        "mode": mode,
+        "mode": mode, "fallback": fallback, "index": index_status(path),
         "items": results[:limit],
         "truncated": len(results) > limit,
         "facets": {
@@ -194,15 +218,63 @@ def search_current(path: Path, query: str = "", theme_id: int | None = None,
     return search_memories(path, query, theme_id, memory_type, "CURRENT", limit)
 
 
+def _event_source(path):
+    # Never migrate a database on a read. Older files have no event table.
+    try:
+        _rows(path, "SELECT id FROM memory_events LIMIT 0")
+    except sqlite3.OperationalError as exc:
+        if str(exc) != "no such table: memory_events":
+            raise
+        return """(SELECT NULL AS id, NULL AS memory_id, NULL AS proposal_id,
+                          NULL AS at, NULL AS kind, NULL AS old_content, NULL AS new_content,
+                          NULL AS reason, NULL AS episode_id, NULL AS old_from,
+                          NULL AS new_from WHERE 0)"""
+    try:
+        _rows(path, "SELECT old_from FROM memory_events LIMIT 0")
+    except sqlite3.OperationalError as exc:
+        if str(exc) != "no such column: old_from":
+            raise
+        # Development builds made the table before effective dates could be corrected.
+        return "(SELECT *, NULL AS old_from, NULL AS new_from FROM memory_events)"
+    return "memory_events"
+
+
+def _times_source(path):
+    try:
+        _rows(path, "SELECT memory_id FROM memory_times LIMIT 0")
+    except sqlite3.OperationalError as exc:
+        if str(exc) != "no such table: memory_times":
+            raise
+        return _NO_TIMES
+    return "memory_times"
+
+
+def _item_sql(path):
+    return _ITEM.replace("__TIMES__", _times_source(path))
+
+
+def _events(path, ids):
+    params = {f"v{i}": key for i, key in enumerate(ids)}
+    keys = ",".join(":" + name for name in params)
+    return _rows(path, f"""
+        SELECT kind,memory_id,proposal_id,at,old_content,new_content,reason,episode_id,
+               old_from,new_from
+        FROM {_event_source(path)}
+        WHERE memory_id IN ({keys}) OR proposal_id IN ({keys})
+        ORDER BY at,id
+    """, params)
+
+
 def get_memory(path: Path, memory_id: int) -> dict:
     """Return one memory with its theme and up to six current neighbours in that theme."""
     _id(memory_id)
     now = int(time.time())
-    rows = _rows(path, f"{_ITEM} WHERE m.id = :id", {"id": memory_id, "now": now})
+    rows = _rows(path, f"{_item_sql(path)} WHERE m.id = :id", {"id": memory_id, "now": now})
     if not rows:
         return {"memory_id": memory_id, "found": False}
     item = _item(rows[0], now)
-    neighbours = _rows(path, f"""{_ITEM} WHERE m.group_id = :theme AND m.id <> :id AND {_CURRENT}
+    item["events"] = _events(path, [memory_id])
+    neighbours = _rows(path, f"""{_item_sql(path)} WHERE m.group_id = :theme AND m.id <> :id AND {_CURRENT}
         ORDER BY {_TYPE_ORDER}, m.valid_from DESC, m.id DESC LIMIT 6""",
                        {"id": memory_id, "theme": item["theme"]["id"], "now": now})
     return {"memory_id": memory_id, "found": True, "memory": item,
@@ -231,13 +303,14 @@ def get_history(path: Path, memory_id: int) -> dict:
             SELECT m.id, c.depth + 1 FROM memories m JOIN chain c ON m.supersedes_id = c.id
             WHERE c.depth < :depth
         )
-        {_ITEM} WHERE m.id IN (SELECT id FROM chain)
+        {_item_sql(path)} WHERE m.id IN (SELECT id FROM chain)
         ORDER BY m.valid_from, m.id
     """, params)
     versions = [_item(r, now) | {"selected": r["id"] == memory_id} for r in rows]
     current = [v["id"] for v in versions if v["state"] == "current"]
     return {"memory_id": memory_id, "found": True,
-            "current_id": current[-1] if current else None, "versions": versions}
+            "current_id": current[-1] if current else None, "versions": versions,
+            "events": _events(path, [v["id"] for v in versions])}
 
 
 def get_excerpt(path: Path, memory_id: int) -> dict:
@@ -331,7 +404,7 @@ def get_source(path: Path, source_id: int) -> dict:
     if not rows:
         return {"source_id": source_id, "found": False}
     now = int(time.time())
-    linked = _rows(path, f"""{_ITEM} WHERE m.id IN (
+    linked = _rows(path, f"""{_item_sql(path)} WHERE m.id IN (
         SELECT l.memory_id FROM memory_episode_links l
         JOIN episodes e ON e.id = l.episode_id WHERE e.raw_log_id = :id
     ) ORDER BY is_current DESC, {_TYPE_ORDER}, m.valid_from DESC, m.id DESC""",
@@ -377,9 +450,9 @@ def get_theme(path: Path, theme_id: int) -> dict:
         else:
             related[key] = edge
     params = {"theme": theme_id, "now": now}
-    current = _rows(path, f"""{_ITEM} WHERE m.group_id = :theme AND {_CURRENT}
+    current = _rows(path, f"""{_item_sql(path)} WHERE m.group_id = :theme AND {_CURRENT}
         ORDER BY {_TYPE_ORDER}, m.valid_from DESC, m.id DESC""", params)
-    history = _rows(path, f"""{_ITEM} WHERE m.group_id = :theme AND NOT {_CURRENT}
+    history = _rows(path, f"""{_item_sql(path)} WHERE m.group_id = :theme AND NOT {_CURRENT}
         ORDER BY m.valid_from DESC, m.id DESC""", params)
     return {"theme_id": theme_id, "found": True, "theme": rows[0],
             "related": list(related.values()),
@@ -395,18 +468,33 @@ def recent_changes(path: Path, limit: int = 30) -> dict:
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("Expected a limit from 1 to 200")
     now = int(time.time())
-    events = _rows(path, """
-        SELECT m.id, m.valid_from AS at,
-               CASE WHEN m.supersedes_id IS NULL THEN 'added' ELSE 'replaced' END AS kind
+    events = _rows(path, f"""
+        WITH log AS (SELECT * FROM {_event_source(path)}),
+             times AS (SELECT * FROM {_times_source(path)})
+        SELECT m.id,
+               -- A backdated memory is listed when it was approved, not when it took effect.
+               coalesce((SELECT approved_at FROM times WHERE memory_id=m.id), m.valid_from) AS at,
+               CASE WHEN m.supersedes_id IS NULL THEN 'added' ELSE 'replaced' END AS kind,
+               NULL AS proposal_id, NULL AS reason, NULL AS old_content,
+               (SELECT old_content FROM log WHERE memory_id=m.id AND kind='corrected'
+                ORDER BY id LIMIT 1) AS new_content, 0 AS seq,
+               NULL AS old_from, NULL AS new_from
         FROM memories m WHERE m.valid_from <= :now
+          AND NOT EXISTS (SELECT 1 FROM log WHERE memory_id=m.id AND kind='accepted')
         UNION ALL
         SELECT m.id, m.valid_to,
                CASE m.status WHEN 'ARCHIVED' THEN 'archived'
-                             WHEN 'SUPERSEDED' THEN 'superseded' ELSE 'expired' END
+                             WHEN 'SUPERSEDED' THEN 'superseded' ELSE 'expired' END,
+               NULL,NULL,NULL,NULL,0,NULL,NULL
         FROM memories m
         WHERE m.valid_to IS NOT NULL AND m.valid_to <= :now
           AND NOT EXISTS (SELECT 1 FROM memories n WHERE n.supersedes_id = m.id)
-        ORDER BY at DESC, id DESC LIMIT :limit
+          AND NOT EXISTS (SELECT 1 FROM log WHERE proposal_id=m.id)
+        UNION ALL
+        SELECT memory_id, at, kind, proposal_id, reason, old_content, new_content, id,
+               old_from, new_from
+        FROM log WHERE at <= :now
+        ORDER BY at DESC, seq DESC, id DESC LIMIT :limit
     """, {"now": now, "limit": limit})
     ids = {e["id"] for e in events}
     items = _load(path, ids, now)
@@ -416,8 +504,13 @@ def recent_changes(path: Path, limit: int = 30) -> dict:
     for event in events:
         memory = items[event["id"]]
         previous = items.get(memory["supersedes_id"]) if event["kind"] == "replaced" else None
+        if event["new_content"] is not None:
+            memory = memory | {"content": event["new_content"]}
         result.append({"at": event["at"], "kind": event["kind"], "memory": memory,
-                       "previous": previous})
+                       "effective_at": memory["valid_from"],
+                       "previous": previous, "proposal_id": event["proposal_id"],
+                       "reason": event["reason"], "old_content": event["old_content"],
+                       "old_from": event["old_from"], "new_from": event["new_from"]})
     return {"changes": result}
 
 
@@ -427,7 +520,7 @@ def _load(path, ids, now):
     params = {f"i{n}": key for n, key in enumerate(sorted(ids))}
     params["now"] = now
     placeholders = ", ".join(":" + k for k in params if k != "now")
-    rows = _rows(path, f"{_ITEM} WHERE m.id IN ({placeholders})", params)
+    rows = _rows(path, f"{_item_sql(path)} WHERE m.id IN ({placeholders})", params)
     return {r["id"]: _item(r, now) for r in rows}
 
 
@@ -442,7 +535,7 @@ def overview(path: Path) -> dict:
                max(max(m.valid_from), coalesce(max(m.valid_to), 0)) AS updated_at
         FROM memories m WHERE m.valid_from <= :now
     """, {"now": now})[0]
-    decisions = _rows(path, f"""{_ITEM} WHERE m.type = 'DECISION' AND {_CURRENT}
+    decisions = _rows(path, f"""{_item_sql(path)} WHERE m.type = 'DECISION' AND {_CURRENT}
         ORDER BY m.group_id, m.valid_from DESC, m.id DESC""", {"now": now})
     by_theme = {}
     for row in decisions:
@@ -450,5 +543,8 @@ def overview(path: Path) -> dict:
     themes = list_themes(path)["themes"]
     for theme in themes:
         theme["current_decisions"] = by_theme.get(theme["id"], [])
+    recent = recent_changes(path, 8)["changes"]
+    if recent:
+        totals["updated_at"] = max(totals["updated_at"] or 0, recent[0]["at"])
     return {"totals": totals | {"themes": len(themes)}, "themes": themes,
-            "recent": recent_changes(path, 8)["changes"]}
+            "recent": recent, "index": index_status(path)}

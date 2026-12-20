@@ -73,7 +73,7 @@ def _scalar(db, sql):
     return db.execute(sql).fetchone()[0]
 
 
-def _dimensions(db) -> int | None:
+def index_dimensions(db) -> int | None:
     sql = _scalar(db, "SELECT sql FROM sqlite_schema WHERE name='memories_vec'") or ""
     match = re.search(r"float\[(\d+)\]", sql)
     return int(match[1]) if match else None
@@ -113,7 +113,7 @@ def check(path: Path) -> dict:
             result.update(problems=[f"Missing table {name}" for name in missing],
                           next="This file is not a KnowledgeQL database.")
             return result
-        result.update(dimensions=_dimensions(db), counts=_counts(db), reviews=_reviews(db),
+        result.update(dimensions=index_dimensions(db), counts=_counts(db), reviews=_reviews(db),
                       problems=_problems(db))
         result["counts"]["raw_logs_with_text"] = _scalar(
             db, "SELECT count(*) FROM raw_logs WHERE content IS NOT NULL")
@@ -333,7 +333,7 @@ def convert(path: Path, data: dict, output: Path) -> dict:
         memories = {row["id"]: dict(row) for row in old.execute("SELECT * FROM memories")}
         choices = _choices(data, memories)
         before = _counts(old)
-        dimensions = _dimensions(old)
+        dimensions = index_dimensions(old)
         if dimensions is None:
             raise ValueError("Cannot read the vector dimension of the v0.1 file")
         partial = output.with_name(f".{output.name}.{token_hex(4)}.partial")

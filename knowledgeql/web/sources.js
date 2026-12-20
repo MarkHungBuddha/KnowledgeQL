@@ -1,3 +1,35 @@
+// Only instants use the display zone. A date printed on a source is a calendar date.
+const clocks = new Map(["Asia/Taipei", "UTC"].map(timeZone => [timeZone,
+  new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })]));
+
+export function stamp(ts) {
+  if (ts == null) return "";
+  return clocks.get(document.querySelector("#timezone").value).format(ts * 1000);
+}
+
+// Offsets match the #timezone options. The API takes an offset string for backdated dates.
+export const OFFSETS = { "Asia/Taipei": "+08:00", UTC: "+00:00" };
+
+export function zoneOffset() {
+  return OFFSETS[document.querySelector("#timezone").value] || "+00:00";
+}
+
+export function zoneName(offset) {
+  return offset === "+08:00" ? "臺灣時間 UTC+08:00" : "UTC" + offset;
+}
+
+// Today's calendar date at a fixed offset such as "+08:00".
+export function todayAt(offset) {
+  const sign = offset.startsWith("-") ? -1 : 1;
+  const [hours, minutes] = offset.slice(1).split(":").map(Number);
+  return new Date(Date.now() + sign * (hours * 60 + minutes) * 60000).toISOString().slice(0, 10);
+}
+
+export function timeNode(h, ts) {
+  return h("time", { "data-ts": ts, text: stamp(ts) });
+}
+
 export const kinds = { meeting: "會議紀錄", chat: "群組討論", announcement: "主管公告",
   document: "文件", slack: "Slack 訊息", jira: "Jira 議題", confluence: "Confluence 頁面", other: "其他" };
 

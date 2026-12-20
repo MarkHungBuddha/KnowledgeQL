@@ -56,7 +56,15 @@
       </select>
       <a href="#/import" id="import-link" hidden>匯入</a>
     </header>
-    <div id="source" class="source-info"></div>
+    <div class="source-info">
+      <span id="source"></span>
+      <label>顯示時區
+        <select id="timezone">
+          <option value="Asia/Taipei">臺灣時間</option>
+          <option value="UTC">UTC</option>
+        </select>
+      </label>
+    </div>
     <main id="main" tabindex="-1"></main>
   </div>
 </div>

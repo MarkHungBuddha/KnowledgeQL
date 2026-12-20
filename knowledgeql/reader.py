@@ -16,7 +16,8 @@ def authorize(action, first, second, database, source):
     allowed = action in {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE}
     if action == sqlite3.SQLITE_READ:
         # vec0 and FTS5 read their own shadow tables. The AST disallows direct access.
-        allowed = first == "source_metadata" or first in TABLES or first.startswith(("memories_vec_", "memories_fts_"))
+        allowed = (first in ("source_metadata", "memory_events", "memory_times") or first in TABLES
+                   or first.startswith(("memories_vec_", "memories_fts_")))
     elif action == sqlite3.SQLITE_FUNCTION:
         allowed = second.lower() in FUNCTIONS
     elif action == sqlite3.SQLITE_PRAGMA:

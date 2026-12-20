@@ -32,7 +32,7 @@ def configure(ctx: typer.Context,
     if ctx.invoked_subcommand not in {"init", "demo"} and not db.is_file():
         raise typer.BadParameter("Database file does not exist", param_hint="--db")
     encoder = None
-    if model is not None and ctx.invoked_subcommand in {"query", "serve", "schema", "approve"}:
+    if model is not None and ctx.invoked_subcommand in {"query", "serve", "schema", "approve", "rebuild-index"}:
         try:
             encoder = LocalE5(model)
         except Exception as exc:
@@ -80,6 +80,12 @@ def explain(ctx: typer.Context, sql: str):
 
 
 @app.command()
+def history(ctx: typer.Context, memory_id: int):
+    """Show versions, corrections and proposal decisions for a memory."""
+    emit(ctx.obj.get_history, memory_id)
+
+
+@app.command()
 def evidence(ctx: typer.Context, memory_id: int):
     """Return linked episodes, and raw logs where the full text was kept."""
     emit(ctx.obj.get_evidence, memory_id)
@@ -109,11 +115,33 @@ def init(ctx: typer.Context, theme: str = "General",
 RULE_FILE = dict(exists=True, dir_okay=False, readable=True)
 
 
+def _read_changes(changes: Path, zone: str):
+    if str(changes) == "-":
+        sys.stdin.reconfigure(encoding="utf-8-sig", errors="strict")
+        text = sys.stdin.read()
+    else:
+        text = changes.read_text("utf-8-sig")
+    items = json.loads(text)
+    # A stated effective date without its own offset is read in --timezone.
+    for item in items if isinstance(items, list) else []:
+        if (isinstance(item, dict) and item.get("effective") not in (None, "", "unknown")
+                and "timezone" not in item):
+            item["timezone"] = zone
+    return items
+
+
+TIMEZONE = typer.Option("+08:00", "--timezone",
+                        help="UTC offset for effective dates without one, such as +08:00 or +00:00.")
+
+
 @app.command("import")
-def import_file(ctx: typer.Context, file: Path, llm: str = typer.Option(...),
+def import_file(ctx: typer.Context, file: Path, llm: str | None = typer.Option(None),
+                manual: bool = typer.Option(False, "--manual", help="Create a draft without a model."),
+                changes: Path | None = typer.Option(None, "--changes", dir_okay=False, allow_dash=True),
                 group: int = 1, port: int = 8080,
                 source_type: str = "", source_title: str = "", source_date: str = "",
                 source_author: str = "", source_url: str = "", source_location: str = "",
+                zone: str = TIMEZONE,
                 confirm: str | None = typer.Option(
                     None, "--confirm", help="Digest from the preview. Without it nothing is sent."),
                 codes: Path | None = typer.Option(
@@ -125,15 +153,22 @@ def import_file(ctx: typer.Context, file: Path, llm: str = typer.Option(...),
     """Preview a masked UTF-8 document, then stage it with --confirm. No memory is published."""
     def run():
         rules = redact.Rules.from_files(codes, masks, domains)
+        if manual == (llm is not None):
+            raise ValueError("Choose either --manual or --llm MODEL")
+        if (changes is not None) != (manual and confirm is not None):
+            raise ValueError("Use --changes FILE only with --manual and --confirm, and supply all three")
         metadata = dict(kind=source_type, title=source_title, date=source_date,
                         author=source_author, url=source_url, location=source_location)
         if confirm is None:
             result = write.preview(ctx.obj.path, file, group, llm, port, rules, metadata=metadata)
+            if manual:
+                return result
             typer.echo(f"Nothing was sent. Masked: {result['masked'] or 'none'}. "
                        f"Would send {len(result['candidates'])} existing memories to "
                        f"{result['destination']['url']}.", err=True)
             return result
-        return write.stage(ctx.obj.path, file, group, llm, port, confirm, rules, metadata=metadata)
+        return write.stage(ctx.obj.path, file, group, llm, port, confirm, rules, metadata=metadata,
+                           items=_read_changes(changes, zone) if changes is not None else None)
     emit(run)
 
 
@@ -153,9 +188,42 @@ def review(ctx: typer.Context, review_id: int | None = typer.Argument(None)):
 
 
 @app.command()
-def approve(ctx: typer.Context, review_id: int, digest: str = typer.Option(...)):
+def revise(ctx: typer.Context, review_id: int,
+           changes: Path = typer.Argument(..., dir_okay=False, allow_dash=True,
+                                          help="JSON list of changes, or - for stdin."),
+           digest: str = typer.Option(..., help="Digest from review, before this edit."),
+           zone: str = TIMEZONE,
+           codes: Path | None = typer.Option(None, "--codes", **RULE_FILE),
+           masks: Path | None = typer.Option(None, "--masks", **RULE_FILE),
+           domains: Path | None = typer.Option(None, "--domains", **RULE_FILE)):
+    """Replace a pending draft's changes. Use quote, type, content, action, target_id and, for CORRECT,
+    reason. effective is optional: unknown, or a date YYYY-MM-DD read in --timezone."""
+    def run():
+        return write.revise(ctx.obj.path, review_id, digest, _read_changes(changes, zone),
+                            redact.Rules.from_files(codes, masks, domains))
+    emit(run)
+
+
+@app.command()
+def approve(ctx: typer.Context, review_id: int, digest: str = typer.Option(...),
+            confirm_overlap: bool = typer.Option(
+                False, "--confirm-overlap",
+                help="Allow changes to past validity periods listed under affects in review.")):
     """Commit the exact reviewed batch using its SHA-256 digest."""
-    emit(write.approve, ctx.obj.path, review_id, digest, ctx.obj.encoder)
+    emit(lambda: write.approve(ctx.obj.path, review_id, digest, ctx.obj.encoder,
+                               overlap=confirm_overlap))
+
+
+@app.command("index-status")
+def index_status(ctx: typer.Context):
+    """Count indexed and pending memories across all versions without loading E5."""
+    emit(write.index_status, ctx.obj.path)
+
+
+@app.command("rebuild-index")
+def rebuild_index(ctx: typer.Context):
+    """Fill missing vectors with --model. Safe to retry without replacing existing vectors."""
+    emit(write.rebuild_index, ctx.obj.path, ctx.obj.encoder)
 
 
 @app.command()
@@ -219,6 +287,7 @@ def serve(ctx: typer.Context,
 def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="Open the built-in synthetic sample."),
            review: bool = typer.Option(False, "--review", help="Allow reading and deciding pending drafts."),
            llm: str | None = typer.Option(None, "--llm", help="Enable draft imports with this local model."),
+           manual: bool = typer.Option(False, "--manual", help="Enable draft imports without a model."),
            llm_port: int = typer.Option(8080, "--llm-port", min=1, max=65535),
            codes: Path | None = typer.Option(None, "--codes", **RULE_FILE),
            masks: Path | None = typer.Option(None, "--masks", **RULE_FILE),
@@ -238,12 +307,16 @@ def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="
     elif not db.is_file():
         raise typer.BadParameter("Database file does not exist", param_hint="--db")
     try:
-        if llm is None and (codes or masks or domains):
-            raise ValueError("Import rules require --llm")
+        if manual and llm is not None:
+            raise ValueError("Use --manual alone to disable model calls, or --llm for both modes")
+        if llm is None and not manual and not review and (codes or masks or domains):
+            raise ValueError("Masking rules require --llm or --review or --manual")
+        rules = redact.Rules.from_files(codes, masks, domains)
         imports = None
-        if llm is not None:
-            imports = Imports(llm, llm_port, redact.Rules.from_files(codes, masks, domains))
-        with open_browser_server(db, model, port, imports=imports, review=review) as server:
+        if manual or llm is not None:
+            imports = Imports(llm, llm_port, rules)
+        with open_browser_server(db, model, port, imports=imports, review=review,
+                                 rules=rules) as server:
             source = "synthetic sample" if demo else db.name
             access = "draft imports enabled" if imports else "read-only"
             if review:

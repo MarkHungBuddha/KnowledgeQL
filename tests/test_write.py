@@ -84,7 +84,7 @@ class WriteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             write.approve(self.path, 1, "wrong", Fixed())
         with self.assertRaises(ValueError):
-            self.approve(draft, None)
+            write.approve(self.path, 1, "wrong", None)
         write.reject(self.path, 1)
         with self.assertRaises(ValueError):
             self.approve(draft)

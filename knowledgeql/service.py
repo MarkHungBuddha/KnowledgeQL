@@ -112,7 +112,7 @@ class KnowledgeQL:
         return catalog.get_memory(self.path, memory_id)
 
     def get_history(self, memory_id: int) -> dict:
-        """Return every version linked to this memory through supersedes_id, oldest first."""
+        """Return replacement versions, corrections and proposal decisions, oldest first."""
         return catalog.get_history(self.path, memory_id)
 
     def get_excerpt(self, memory_id: int) -> dict:

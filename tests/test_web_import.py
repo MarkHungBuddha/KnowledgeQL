@@ -13,6 +13,7 @@ from unittest.mock import patch
 from knowledgeql import load_vec, write
 from knowledgeql.browse import open_browser_server
 from knowledgeql.redact import Rules
+from knowledgeql.service import KnowledgeQL
 from knowledgeql.web_import import Imports
 from test_import_preview import PLANTED, RULES, SOURCE, leaked
 from test_upgrade import V010, legacy_database
@@ -36,11 +37,11 @@ class WebImportTests(unittest.TestCase):
         self.raw = b"\xef\xbb\xbf" + (SOURCE + "\r\nWe chose Go.").encode()
         self.body = dict(group=1, data=encoded(self.raw), masks=PLANTED["mask"])
 
-    def start(self, *, enabled=True, review=False, model=None, output="We chose Go."):
+    def start(self, *, enabled=True, review=False, manual=False, model=None, output="We chose Go."):
         reply = json.dumps({"claims": [claim(output, quote="We chose Go.").model_dump()]})
         port, self.requests = self.enterContext(local_chat(reply))
         rules = Rules(codes=RULES.codes, domains=("company.example",))
-        imports = Imports("qwen", port, rules) if enabled else None
+        imports = Imports(None if manual else "qwen", port, rules) if enabled else None
         server = self.enterContext(open_browser_server(self.path, model, 0, imports=imports, review=review))
         worker = Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         worker.start()
@@ -52,7 +53,7 @@ class WebImportTests(unittest.TestCase):
                         "Cookie": f"kql_session_{server.port}={server.token}"}
 
     def post(self, action, payload, status=200, **headers):
-        scope = "review" if action in ("list", "detail", "reject", "decide") else "import"
+        scope = "review" if action in ("list", "detail", "revise", "reject", "decide") else "import"
         if scope == "review":
             headers.setdefault("X-KnowledgeQL", "review")
         if action == "decide":
@@ -65,6 +66,40 @@ class WebImportTests(unittest.TestCase):
             self.assertEqual(response.status, status, raw)
             self.assertFalse(leaked(raw))
             return json.loads(raw)
+
+    def test_manual_validation_retry_and_replay(self):
+        self.start(manual=True, review=True)
+        shown = self.post("preview", self.body)
+        self.assertIsNone(shown["destination"])
+        item = claim("We chose Go.", quote="We chose Go.").model_dump()
+        body = dict(self.body, confirm=shown["confirm"], changes=[item])
+        for change, reason in ((dict(quote="missing"), "quote"),
+                               (dict(content=PLANTED["mask"]), "sensitive"),
+                               (dict(action="SUPERSEDE", target_id=1), "target")):
+            error = self.post("confirm", body | {"changes": [item | change]}, 422)
+            self.assertEqual(error, dict(error="Invalid change", item=0, reason=reason))
+        self.assertEqual(self.post("list", {}), {"pending": []})
+        result = self.post("confirm", body)
+        self.post("confirm", body, 409)
+        draft = write.review(self.path, result["review_id"])
+        self.assertIsNone(draft["model"])
+        self.assertEqual(draft["candidates"], shown["candidates"])
+        self.assertFalse(leaked(json.dumps(draft)))
+        self.assertEqual(self.requests, [])
+
+    def test_manual_choice_is_bound_to_preview(self):
+        self.start()
+        manual = self.body | {"manual": True}
+        shown = self.post("preview", manual)
+        self.assertIsNone(shown["destination"])
+        self.post("confirm", self.body | {"confirm": shown["confirm"]}, 400)
+        item = claim("We chose Go.", quote="We chose Go.").model_dump()
+        model = self.post("preview", self.body)
+        self.post("confirm", dict(manual, confirm=model["confirm"], changes=[item]), 400)
+        self.assertEqual(write.review(self.path)["pending"], [])
+        shown = self.post("preview", manual)
+        self.post("confirm", dict(manual, confirm=shown["confirm"], changes=[item]))
+        self.assertEqual(self.requests, [])
 
     def test_preview_cancel_and_replay(self):
         self.start()
@@ -168,7 +203,9 @@ class WebImportTests(unittest.TestCase):
     def test_review_needs_explicit_opt_in(self):
         self.start()
         self.post("list", {}, 405)
-        self.post("detail", self.stage_web(), 405)
+        key = self.stage_web()
+        self.post("detail", key, 405)
+        self.post("revise", key | {"digest": "0" * 64, "changes": []}, 405)
         for path in (None, legacy_database(self.path.with_name("old.db"),
                                             (V010 / "sample.sql").read_text("utf8"))):
             with self.assertRaisesRegex(ValueError, "read-only"):
@@ -194,12 +231,93 @@ class WebImportTests(unittest.TestCase):
         for action in ("decide", "reject"):
             self.post(action, key, 400)
             self.post(action, key | {"digest": "0"*64}, 400)
-        self.post("decide", payload, 400)  # No encoder
         self.post("reject", payload)
         self.post("reject", payload, 400)
         self.post("detail", key, 400)
         self.assertNotIn("source", write.review(self.path, key["id"]))
         self.assertEqual(self.post("list", {})["pending"], [])
+
+    def test_revise_rechecks_masks_and_replaces_digest(self):
+        self.start(review=True)
+        key = self.stage_web()
+        detail = self.post("detail", key)
+        self.assertEqual(detail["revisions"], 0)
+        self.assertEqual([(m["id"], m["content"]) for m in detail["candidates"]], [(1, "[IP-2]")])
+        edited = [dict(quote="We chose Go.", type="PROPOSAL", content="Consider Go", action="ADD",
+                       target_id=0)]
+        body = key | {"digest": detail["digest"], "changes": edited}
+        self.post("revise", body, 403, **{"X-KnowledgeQL": "import"})
+        self.post("revise", body | {"path": "x"}, 400)
+        self.post("revise", key | {"digest": detail["digest"]}, 400)
+        self.post("revise", body | {"digest": "0" * 64}, 400)
+        failures = {
+            "quote": edited + [dict(edited[0], quote="We chose Rust.", content="Rust")],
+            "sensitive": [dict(edited[0], content="Go on " + PLANTED["ip"])],
+            "target": [dict(edited[0], type="DECISION", action="SUPERSEDE", target_id=1)],
+            "shape": [dict(edited[0], before=None)],
+        }
+        for reason, changes in failures.items():
+            with self.subTest(reason):
+                result = self.post("revise", body | {"changes": changes}, 422)
+                self.assertEqual(result, {"error": "Invalid change", "item": len(changes) - 1,
+                                          "reason": reason})
+        # The server's own rule files apply to text typed in the browser.
+        code = self.post("revise", body | {"changes": [dict(edited[0], content=PLANTED["code"])]}, 422)
+        self.assertEqual(code["reason"], "sensitive")
+        self.assertEqual(self.post("revise", body | {"changes": []}, 422)["reason"], "empty")
+        replaced = self.post("revise", body | {"changes": [
+            dict(edited[0], type="FACT", content="Go", action="SUPERSEDE", target_id=1)]})
+        self.assertEqual(replaced["changes"][0]["before"]["content"], "[IP-2]")
+        self.post("revise", body, 400)  # The digest before the edit no longer works.
+        revised = self.post("revise", body | {"digest": replaced["digest"]})
+        self.assertEqual(revised["revisions"], 2)
+        shown = self.post("detail", key)
+        self.assertEqual((shown["digest"], shown["changes"][0]["type"]), (revised["digest"], "PROPOSAL"))
+        self.post("reject", key | {"digest": detail["digest"]}, 400)
+        self.post("reject", key | {"digest": revised["digest"]})
+        self.assertNotIn("Consider Go", json.dumps(write.review(self.path, key["id"])))
+
+    def test_correct_and_accept_from_review(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            load_vec(db)
+            db.execute("INSERT INTO memories VALUES (2,'Consider Go','PROPOSAL','ACTIVE',NULL,0,NULL,1)")
+        with patch("knowledgeql.browse.LocalE5") as model:
+            model.dimensions = model.return_value.dimensions = 384
+            model.return_value.passage.return_value = [1] * 384
+            self.start(review=True, model=Path("e5"))
+        key, other = self.stage_web(), self.stage_web()
+        stale = other | {"digest": self.post("detail", other)["digest"]}
+        body = key | {"digest": self.post("detail", key)["digest"]}
+        edit = dict(type="FACT", content="Go", action="CORRECT", target_id=1, quote="We chose Go.")
+        for extra, reason in (({}, "reason"), ({"reason": PLANTED["code"]}, "sensitive")):
+            error = self.post("revise", dict(body, changes=[edit | extra]), 422)
+            self.assertEqual(error["reason"], reason)
+        accepted = dict(type="DECISION", content="Use Go", action="ACCEPT",
+                        target_id=2, quote="We chose Go.")
+        result = self.post("revise", dict(body, changes=[dict(edit, reason="Typo"), accepted]))
+        self.assertEqual(result["changes"][0]["before"]["content"], "[IP-2]")
+        self.post("decide", body, 400)
+        approved = self.post("decide", dict(key, digest=result["digest"]))
+        self.assertEqual(approved["memory_ids"], [1, 3])
+        delta = self.post("decide", stale, 409)["delta"]
+        self.assertEqual(delta, dict(added=[3], ended=[2], corrected=[1]))
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT old_content,reason FROM memory_events WHERE memory_id=1")
+                             .fetchone(), ("[IP-2]", "Typo"))
+
+    def test_web_approval_without_encoder_is_searchable(self):
+        self.start(review=True)
+        key = self.stage_web()
+        decision = key | {"digest": self.post("detail", key)["digest"]}
+        result = self.post("decide", decision)
+        self.assertEqual((result["state"], result["pending"]), ("APPROVED", 1))
+        self.assertEqual(self.post("list", {})["pending"], [])
+        self.post("decide", decision, 400)
+        service = KnowledgeQL(self.path)
+        self.assertEqual([m["id"] for m in service.search_current("chose")["items"]],
+                         result["memory_ids"])
+        # The initial fixture also has no vector. Approval reports this batch only.
+        self.assertEqual(service.overview()["index"], dict(total=2, indexed=0, pending=2))
 
     def test_review_approve_first_vector_and_stale_draft(self):
         with patch("knowledgeql.browse.LocalE5") as model:

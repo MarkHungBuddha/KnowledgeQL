@@ -192,3 +192,69 @@ The README and quick start now install the development build from a GitHub snaps
 - The CLI prints JSON with spaces after commas and colons, as v0.1.0 did. The sample output in the README and quick start now matches.
 
 With local Qwen, E5 and the v0.1.0 Python set, all 116 tests pass.
+
+## v0.3 draft editing (2026-12-20)
+
+Checked on Windows 11 with Python 3.14.7 and synthetic data. The automated tests are in [test_revise.py](../tests/test_revise.py) and [test_web_import.py](../tests/test_web_import.py).
+
+| Check | Result |
+| --- | --- |
+| Split and approve | One proposal is split into a decision and a proposal. The digest from before the edit can no longer approve, reject or edit. Approving with the new digest stores both with the right types; keyword search finds them and the excerpt is the exact source text. After approval the draft keeps only the edit count, not the text. |
+| Every change rechecked | A quote that does not match, repeated content, an add with a target, a replacement of the wrong type or a missing memory, content with an IP address, extra fields, more than 32 changes and an empty list are all refused, with the position and reason. A refused edit leaves the draft and digest unchanged. Content using a placeholder saves, and the server's customer-code rule applies. |
+| Replacements and stale drafts | Replacing #2 and adding evidence to #3 save, and the diff shows the old content. After a memory is added to the theme, edits are refused as stale and the draft can still be rejected. |
+| Older drafts | A draft without stored candidates can name only the memories the model chose. |
+| Web endpoint | Without `--review` it returns 405. Wrong headers, extra fields and wrong digests are refused. Errors carry only the position and reason, never the submitted text. Candidates show only masked text, and the IP in an existing memory never appears in a response. |
+| CLI | `revise` reads a JSON file or stdin, names the failing change and prints the new digest and edit count. |
+| Built-in browser, desktop 1024×768 | In a separate database, local Qwen turned two lines of meeting notes into one proposal. Split it in two and made the first a decision. A quote with an extra full stop was blocked on the page, pointing to change 1. After fixing it the save went through and the page showed one edit. Adding a private IP to change 2 was refused by the server, pointing to change 2. After discarding that edit, approval built vectors with local E5 and memory #1 is a current decision. Another two-change draft was merged into one with a quote covering both lines, saved, then rejected. |
+| Built-in browser, phone 375×812 | Changed an added decision into a replacement; the list offered only #1, the one decision. No horizontal overflow. After approval #3 replaces #1 and the history shows two versions. |
+
+Two other Qwen imports failed the checks and created no draft: one quote did not match the source, and one marked a rule as a duplicate of decision #1. The draft for the phone check was therefore created by a script.
+
+Of 122 tests, 117 pass and 5 are skipped. With local Qwen, E5 and the v0.1.0 Python set, all 122 pass. All three web JavaScript modules pass `node --check`. Bandit was not run locally this time; the CI audit job runs it.
+
+## v0.3 Manual drafts
+
+HTTP tests recorded no model calls for manual imports. Manual and model previews cannot exchange receipts. Successful submissions cannot be replayed. Invalid quotes, manually masked text and incompatible targets return the position and reason and allow correction before expiry. The CLI read two changes from stdin and cleared the draft body on approval.
+
+In the built-in browser with a temporary database, the server flagged an IP in item one. Removing it allowed staging a daily backup decision. Editing it after checking the quote showed one revision. Approval was disabled without E5. All 125 tests passed locally with Qwen, E5, v0.1.0 Python and `GITHUB_ACTIONS=true`.
+
+## v0.3 Proposal acceptance, corrections and replacements
+
+The built-in browser used a temporary database, manual drafts and local E5 with synthetic data.
+
+| Action | Observed result |
+| --- | --- |
+| Accept | Only proposal #1 was selectable. The type was fixed to decision. Approval archived #1, created decision #3 and linked both records in history. The feed showed a single acceptance. |
+| Correct | In the same batch, SQLit became SQLite in decision #2. The form required a reason. History showed one version, both spellings and the reason, with the original ID. |
+| Replace | A later draft replaced #2 with PostgreSQL. Approval created #4. Both versions and the earlier correction remained visible. |
+
+Automated checks covered unchanged effective intervals on correction, FTS and vector updates, repeated acceptance, masked reasons and CLI history from the proposal. A forced failure on the final evidence link rolled back content, proposal state, indexes, events and review state together. Reversing a correction still invalidated an older draft. Stale responses reported affected IDs without new text.
+
+All 130 tests passed with local Qwen, E5, v0.1.0 Python and `GITHUB_ACTIONS=true`. All three browser modules passed `node --check`.
+
+## v0.3 Approval without E5 and deferred vector indexing
+
+Two loopback-only browser sessions used one temporary database. The first enabled manual drafts and review without E5. The second was read-only with local E5. Neither used a chat model.
+
+| Action | Observed result |
+| --- | --- |
+| Approve without E5 | Split 決定使用 SQLite。可以考慮 DuckDB。 into a decision and a proposal. Approval reported two pending vectors. Keyword searches immediately found decision #1 and proposal #2. |
+| Search before indexing | The E5 session showed zero of two indexed. Semantic search for SQLite explained the switch to keywords and returned #1. |
+| Backfill and repeat | CLI `index-status` reported two pending. `rebuild-index` filled both and left zero pending. A second run wrote zero vectors. |
+| Search after indexing | The same E5 session ranked both results by similarity for 資料庫選擇. Both the search page and the other session's overview showed full coverage. |
+
+Missing vector rows identify pending memories, including earlier versions. Automated tests cover correction, evidence-only updates, acceptance, replacement, rollback, 66 missing vectors across batches, partial failure and retry, competing updates during inference, dimension mismatches, unconfirmed legacy rows and ranking within a fully indexed subset.
+
+Installed a locally built wheel in a temporary directory and ran the CLI outside the checkout. Verified browser assets, manual staging and approval without a model, status and local E5 backfill. Filtered retrieval scored 15/24 at one and 21/24 at five, above the 20/24 threshold at five.
+
+Without `onnxruntime`, `tokenizers`, a configured chat model or the legacy Python interpreter, 137 of 143 tests passed and six skipped. With local Qwen, E5, v0.1.0 Python and `GITHUB_ACTIONS=true`, all 143 passed. All three JavaScript modules passed `node --check`. Bandit reported zero high-severity findings at the CI threshold (`-lll`) and 29 medium findings (28 SQL string construction warnings and one use of `urlopen` in the model download script).
+
+## v0.3 Backdated effective dates and time zones
+
+Automated tests are in `tests/test_effective.py`, 11 in all. After a December backfill of a decision effective 4 May, `VALID_AT` finds it on 2026-05-05 and not on 05-03, while its approval time and recent-changes entry stay in December. Further tests cover the time basis for default, unknown and legacy rows; invalid dates naming the item (reason `date`); a backdated replacement requiring confirmation with nothing written before it; accepting a past proposal; a date-only correction moving the predecessor's end, keeping the vector and recording the old and new start; a correction that cannot start before the version it followed; a redate making other drafts on the theme stale; older development-build event tables gaining the new columns; CLI `--timezone` and `--confirm-overlap`; and web approval accepting only a literal true.
+
+The built-in browser used a temporary database with no models loaded. At desktop 1024×768, a new draft with 指定日期 2026-05-04 showed a note that it uses 臺灣時間 UTC+08:00. After approval the memory page showed 自 2026-05-04 起生效 and 核准於 2026-12-20, and the recent-changes feed showed 「12-20 核准 · 自 2026-05-04 起生效」. A CLI draft correcting #1 to 2026-03-01 showed 「#1 的開始日由 2026-12-20 改為 2026-03-01」. 確認核准 stayed disabled until the checkbox was ticked, and the history listed the date change after approval. At phone size 375×812, replacing #2 (effective 05-04) with 04-01 was rejected and the item showed the overlap message. With 06-01 the review page listed 「#2 的結束日改為 2026-06-01」 without horizontal overflow.
+
+Reconstructing what the system knew at a past moment is not part of this change.
+
+With local Qwen, E5, the v0.1.0 Python and `GITHUB_ACTIONS=true`, all 154 tests pass. Without a chat model, 2 of the 154 are skipped. The three web JS modules pass `node --check`, and `git diff --check` is clean.

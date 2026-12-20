@@ -61,7 +61,9 @@ knowledgeql --db project.db --model .venv/e5 browse
 
 ## 匯入與審核記憶
 
-網頁和 CLI 都能建立待審草稿。加上 `--review` 就能在網頁核准或退回，MCP 工具維持唯讀。請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。確認預覽後，KnowledgeQL 才會把遮蔽後的原文，以及**所選群組目前有效、已排除未確認舊資料的記憶**（同樣遮蔽過）送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+**v0.3 開發版**　要使用手動建稿、編輯草稿或先核准再補建向量，請在這份原始碼的根目錄執行 `python -m pip install -e .`。上方的 v0.2 快照尚未包含這些功能。沒有安裝任何模型時，可直接[手動建立草稿](#手動建立草稿)，核准後就能用關鍵字搜尋。
+
+網頁和 CLI 都能建立待審草稿。加上 `--review` 就能在網頁核准或退回，MCP 工具維持唯讀。若要讓模型整理草稿，請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。確認預覽後，KnowledgeQL 才會把遮蔽後的原文，以及**所選群組目前有效、已排除未確認舊資料的記憶**（同樣遮蔽過）送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
 
 若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
 
@@ -74,20 +76,101 @@ llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 
 請先準備 v0.2 資料庫。若要從空白資料庫開始，可用新檔名執行 `knowledgeql --db team.db init --theme Storage`。接著啟動網頁並指定本機模型。
 
 ```sh
-knowledgeql --db team.db --model .venv/e5 browse --llm qwen --llm-port 8080 --review
+knowledgeql --db team.db browse --llm qwen --llm-port 8080 --review
 ```
 
 1. 點「匯入」，選擇主題，貼上文字或選取 UTF-8 文字檔。來源上限為 64 KiB，包含 BOM。要補遮人名、客戶名稱等文字，請在「另外遮蔽的文字」每行填一項。
 2. 點「預覽遮蔽結果」。瀏覽器把原始內容送到本機 KnowledgeQL，在記憶體中套用與 CLI 相同的規則。此時不呼叫模型，也不寫入資料庫。請核對遮蔽後的原文、既有記憶、目的地和保存政策。展開遮蔽統計可看行號與字數。需要補遮就點「返回修改」，也可取消匯入。
 3. 點「確認送出並建立草稿」，瀏覽器會再送一次相同內容到本機服務。確認碼限用一次，10 分鐘內有效。程式重新檢查預覽，內容或候選有變動就停止。模型回覆通過檢查後才會建立草稿。待審期間會保留遮蔽後的全文。
-4. 點「核對草稿與原文」，或從導覽選單進入「待審草稿」。逐筆核對遮蔽後的原文、摘錄、類型和預計變更，再點「核准整批」或「退回整批」，最後按確認。核准提案只會把它收錄為提案。核准或退回後，系統會清除草稿本文。
+4. 點「核對草稿與原文」，或從導覽選單進入「待審草稿」。逐筆核對遮蔽後的原文、摘錄、類型和預計變更。類型、內容或摘錄不對時，先點「編輯草稿」修改，見[編輯草稿](#編輯草稿)。確認無誤後點「核准整批」或「退回整批」，最後按確認。核准提案只會把它收錄為提案。核准或退回後，系統會清除草稿本文。
 5. 也可以用 `knowledgeql --db team.db review 1` 查閱草稿，將 1 換成畫面顯示的編號。若送出後斷線，先用 `knowledgeql --db team.db review` 查詢待審清單，以免重複匯入。
 
-加上 `--review` 後，持有啟動網址的人能查看和審核這份資料庫的**所有待審草稿**，包括 CLI 建立的草稿和遮蔽後的全文。只想匯入就省略 `--review`。只想審核可省略 `--llm`，不必啟動聊天模型。新增或取代記憶時，請用 `--model` 指定相容的本機 E5 目錄。核准和退回都會核對草稿摘要值。核准時若主題內容已變更，請退回再重新匯入。
+加上 `--review` 後，持有啟動網址的人能查看和審核這份資料庫的**所有待審草稿**，包括 CLI 建立的草稿和遮蔽後的全文。只想匯入就省略 `--review`。只想審核可省略 `--llm`，不必啟動聊天模型。要在核准時一併建立向量，可在 `browse` 前加上 `--model .venv/e5`，也可以[稍後補建向量索引](#稍後補建向量索引)。核准和退回都會核對草稿摘要值。核准時若主題內容已變更，請退回再重新匯入。
 
 模型若在引文末尾多加一個「.」或「。」，系統只在去掉句點後能唯一對回原文完整一行時修正摘錄。其他無法逐字核對的引文會阻止建立草稿。
 
 網頁匯入統一使用檔案參照 `web-import.txt`，並保留來源位元組的 SHA-256。瀏覽器不傳檔名或路徑。啟動時可另外指定 `--codes`、`--masks`、`--domains`，規則檔改動後需重啟。網頁補遮和 `--masks` 合計最多 50 項，每項最多 200 字。`--llm-port` 指定模型的連接埠，`--port` 指定網頁的連接埠。預覽不需要啟動模型。請勿分享啟動網址，取得網址的人可在本機使用已啟用的功能。`--demo` 和 v0.1 舊檔不開放匯入。
+
+### 手動建立草稿
+
+在這份原始碼中執行 `knowledgeql --db team.db browse --manual --review`，不用啟動聊天模型。若已用 `--llm` 開啟網頁，匯入時勾選「手動建立草稿，不呼叫模型」即可。
+
+點「預覽遮蔽結果」，核對原文後選擇類型和動作，填寫內容，再從遮蔽後的原文複製一段作為摘錄。每份草稿最多 32 筆。點「確認建立草稿」後，若有一筆沒通過檢查，可在原本的 10 分鐘內修正再送。建稿後仍須審核。核准時不必載入 E5。
+
+CLI 先預覽，再用回傳的 `confirm` 取代下方的 `PREVIEW_SHA256`。例如，若遮蔽後的原文含有「決定每天備份。」，可將下列 JSON 存成 `changes.json`。檔名用 `-` 可從標準輸入讀取。
+
+```json
+[{"quote":"決定每天備份。","type":"DECISION","content":"每天備份","action":"ADD","target_id":0}]
+```
+
+```sh
+knowledgeql --db team.db import meeting.txt --manual
+knowledgeql --db team.db import meeting.txt --manual --confirm PREVIEW_SHA256 --changes changes.json
+```
+
+### 提案通過、更正與取代
+
+在「匯入」手動建稿，或在待審草稿點「編輯草稿」，逐筆選擇動作。模型不會自行選擇「提案通過」或「更正」。
+
+- **提案通過**　例如團隊本週決定採用上週提出的 DuckDB 方案。選擇原提案，摘錄本週通過的決議，填寫決策內容。網頁會把類型設為決策。原提案保留原文與來源，封存後可從歷史版本查到。單純核准一筆新增提案，仍只會收錄提案。
+- **更正**　例如把漏字的 SQLit 改成 SQLite。請填寫更正原因，最多 500 字。查過去的生效日也會看到更正後的內容，可到「版本沿革」核對更正前的文字。
+- **取代**　例如團隊決定從 SQLite 改用 PostgreSQL。選原決策，填入新的做法與摘錄，核准後舊版結束、新版生效。
+
+CLI 的 `--changes` 和 `revise` 使用相同格式。下例假設提案是 #1、要更正的決策是 #2，兩段摘錄都出自這次匯入的遮蔽後原文。
+
+```json
+[
+  {"action":"ACCEPT","target_id":1,"type":"DECISION","content":"採用 DuckDB","quote":"團隊決定採用 DuckDB。"},
+  {"action":"CORRECT","target_id":2,"type":"DECISION","content":"使用 SQLite","quote":"原紀錄應為 SQLite。","reason":"漏打字母 e"}
+]
+```
+
+用 `knowledgeql --db team.db history 2` 查看版本和修訂紀錄。若主題已變更，請先核對有異動的編號，再退回過期草稿並重新匯入。
+
+### 編輯草稿
+
+模型可能判錯類型、把兩件事寫成一筆，或漏掉取代關係。核准前可以在網頁點「編輯草稿」，或用 CLI 的 `revise` 修改待審草稿：
+
+- 改類型、內容和原文摘錄。摘錄必須逐字出自遮蔽後的原文，而且是連續的一段。
+- 新增、補上來源、更正、取代或記錄提案通過。選單只列出預覽時已遮蔽的候選記憶。補上來源、更正和取代都要選同類型的現行記憶。
+- 拆成兩筆、和下一筆合併、刪除一筆或新增一筆。合併時，摘錄會涵蓋兩段原文和中間的文字。
+
+儲存時，伺服器會用匯入時的標準重新檢查每一筆：摘錄是否逐字相符、有沒有重複、取代對象是否存在且類型相同。內容或更正原因看起來含有金鑰、IP、內部網址、客戶代碼或要遮蔽的文字時也會拒收，請改用原文裡的遮蔽代碼。檢查依啟動網頁時的規則檔，只加 `--review` 時也能指定 `--codes`、`--masks`、`--domains`。沒通過時草稿完全不變，畫面會標出是第幾筆。通過後會產生新的審核摘要，舊摘要不能再用來核准、退回或修改。主題內容在匯入後有變動時不能修改，請退回後重新匯入。
+
+核准時仍是整份草稿在同一筆交易中寫入。草稿會記下修改次數，核准或退回後只留次數，不留修改前後的內容。已核准的更正另存於 `memory_events`，包含遮蔽後的前後內容、原因、時間和摘錄編號，讀取版本沿革的人都看得到。更正無法刪除舊文字。較早建立的草稿沒有保存候選記憶，只能選模型原本指定的記憶。
+
+### 補登生效日與時區
+
+決策可能是 5 月定的，12 月才有人補進來。手動建稿、編輯草稿和 CLI 的每一筆變更都可以填 `effective`：
+
+- 省略或空字串：核准時生效。
+- `"unknown"`：生效日不明。系統記下核准時間，頁面標為「生效日待確認」。
+- `"YYYY-MM-DD"`：從該日當地午夜起生效。日期須搭配 UTC 偏移，例如 `+08:00` 或 `+00:00`，而且不能晚於今天。
+
+網頁用「顯示時區」選單決定偏移，臺灣時間是 `+08:00`，UTC 是 `+00:00`，瀏覽器會記住上次的選擇。CLI 的 `import` 和 `revise` 以 `--timezone` 補上缺少的偏移，預設 `+08:00`。重複項目不能帶日期。
+
+```json
+[{"quote": "5 月 4 日起改用 Redis 快取。", "type": "DECISION", "content": "改用 Redis 快取",
+  "action": "ADD", "target_id": 0, "effective": "2026-05-04"}]
+```
+
+```sh
+knowledgeql --db team.db import notes.txt --manual --confirm PREVIEW_SHA256 --changes changes.json --timezone +08:00
+```
+
+系統分開保存四種時間：事件發生的日期（來源的討論或發布日期）、匯入時間（收錄於）、生效時間（`valid_from`）和核准時間（核准於）。之後核准的每一筆記憶都會在新增的選用資料表 `memory_times` 記下時間依據：核准時生效、使用者指定日期（連同偏移）或日期不明。較早的資料沒有這筆紀錄，記憶頁顯示「舊資料：生效時間取自寫入時間，尚未確認」。已指定日期的記憶頁會顯示「生效日依紀錄補登（UTC+08:00）· 核准於 2026-12-20 16:45」這類說明。
+
+最近變更依核准時間排序。12 月核准、從 5 月 4 日起生效的決策，會列為「12-20 核准 · 自 2026-05-04 起生效」。`VALID_AT` 仍以 UTC 日期計算，不受顯示時區影響。
+
+取代和提案通過若指定日期，舊版就在該日結束，不再等到核准。日期必須晚於舊版的開始日，否則該筆被拒收，原因是 `overlap`。更正可以只改生效日，內容不變，向量也保留。被更正的記憶若是接續前一版，而且前一版的結束日等於它原本的開始日，前一版的結束日會一起移動，新日期須晚於前一版的開始日。事件紀錄會留下修改前後的開始日和原因，版本沿革顯示「生效日由 2026-12-20 改為 2026-03-01」。更正不能使用 `"unknown"`。
+
+只要核准會改動任何過去的生效區間，草稿就會列出 `affects`：記憶編號、哪一端的日期要移動，以及修改前後的值。確認前不能核准，也不會寫入任何資料。網頁要勾選「我已確認上述版本的生效期間要改動」，CLI 加 `--confirm-overlap`，API 的請求內容帶 `"overlap": true`。只認字面的 true，其他值回 409 `Overlap unconfirmed` 並列出受影響的編號。若另一份草稿先改了日期，同一主題的其他草稿會失效，須重新審核。
+
+```sh
+knowledgeql --db team.db approve 2 --digest REVIEWED_SHA256 --confirm-overlap
+```
+
+網頁建稿或修改時，日期格式錯誤、晚於今天、偏移缺漏或無效，或在重複項目上填日期，伺服器回報原因 `date`。區間衝突回報 `overlap`。回應只帶位置與原因，不含輸入的文字。完整重建「當時系統知道什麼」不在這次範圍內。
 
 ### 來源管理與原文追溯
 
@@ -110,11 +193,9 @@ knowledgeql --db team.db sources 9
 
 ### CLI 匯入與審核
 
-在專案根目錄執行以下指令。請確認兩個檔案都尚未建立。新資料庫會建立群組 1 和 384 維索引。既有 KnowledgeQL 資料庫會在首次成功匯入時新增審核表，請指定現有群組和相容的向量模型。
+在專案根目錄執行以下指令。請確認兩個檔案都尚未建立。新資料庫會建立群組 1 和 384 維索引。既有 KnowledgeQL 資料庫會在首次成功匯入時新增審核表，請指定現有群組。
 
 ```sh
-python -m pip install -r requirements-local.txt
-python scripts/download_e5.py
 knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
 knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
@@ -133,21 +214,54 @@ knowledgeql --db team.db review 1
 
 | 動作 | 核准後的變更 |
 | --- | --- |
-| ADD | 新增有效記憶及其向量 |
+| ADD | 新增有效記憶 |
 | DUPLICATE | 將新證據連回原有記憶，保留原內容 |
+| ACCEPT | 提案通過。選原提案，另建一筆決策並封存提案，兩筆可互查 |
+| CORRECT | 更正誤植。保留編號、類型和生效期間，記錄修改前後的內容與原因 |
 | SUPERSEDE | 結束舊版本，讓指向舊版的新記憶在同一秒生效 |
 
-KnowledgeQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。以下指令中的 `1` 都要換成實際審核編號。若有任何一筆不正確，請執行 `knowledgeql --db team.db reject 1` 後重新匯入。核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
+KnowledgeQL 會先統一 Unicode NFC 和空白字元，再比對同群組、同類型的記憶。語意重複和明確取代關係由 LLM 提議。目標不存在、重複指定或類型不符時，會停止匯入。每批只能整批核准或退回。以下指令中的 `1` 都要換成實際審核編號。若有一筆不正確，可以先修改草稿，也可以執行 `knowledgeql --db team.db reject 1` 後重新匯入。修改時，把 `review 1` 輸出的 `changes` 存成 JSON 檔，每筆保留 `quote`、`type`、`content`、`action`、`target_id`，只有更正需要另填 `reason`，改好後執行下列指令。檢查規則與網頁的[編輯草稿](#編輯草稿)相同，成功後會回傳新的 digest。檔名改成 `-` 可從標準輸入讀取。
 
 ```sh
-knowledgeql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
+knowledgeql --db team.db revise 1 changes.json --digest REVIEWED_SHA256
+```
+
+核准時請將 1 換成實際審核編號，並將 REVIEWED_SHA256 換成審核畫面中的完整 digest。
+
+```sh
+knowledgeql --db team.db approve 1 --digest REVIEWED_SHA256
 knowledgeql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 knowledgeql --db team.db evidence 1
 ```
 
-程式會在取得寫入鎖前先算好向量，再於 BEGIN IMMEDIATE 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、向量和審核狀態會在同一筆交易中寫入。任一步驟失敗，整筆交易都會復原。若整批只新增證據，可省略模型。查證時請使用核准後回傳的記憶編號。
+若有指定 E5，程式會在取得寫入鎖前先算好向量。核准時會在 `BEGIN IMMEDIATE` 交易內重新核對待審狀態、摘要和群組內容。群組若已變動，請退回並重新匯入。舊版本生效後，至少要等到下一個時間戳記才能取代。原文、引文片段、來源連結、記憶版本、FTS5、已算好的向量和審核狀態會在同一筆交易中寫入。任一步驟失敗，整筆交易都會復原。查證時請使用核准後回傳的記憶編號。
 
 `memory_reviews` 不在查詢介面的允許清單內。請限制資料庫檔案的存取權限。
+
+### 稍後補建向量索引
+
+核准時若不想載入 E5，請省略 `--model` 並取消設定 `KNOWLEDGEQL_E5_DIR`。核准結果中的 `pending` 只計算這批新增或更正後仍缺向量的記憶，包含取代後的新版和提案通過後建立的決策。更正時會移除舊內容的向量，補上來源則不會改動既有向量。
+
+第一行可查全庫進度。本機 E5 補建需要可寫入的 v0.2 資料庫和 384 維索引。第一次使用 E5 時，請先依[本機語意搜尋](#本機語意搜尋)安裝選用套件並下載模型，再執行第二行。若已有向量，請沿用建立索引時的模型。
+
+```sh
+knowledgeql --db team.db index-status
+knowledgeql --db team.db --model .venv/e5 rebuild-index
+knowledgeql --db team.db index-status
+```
+
+`index-status` 會列出全庫記憶總數 `total`、已有向量的筆數 `indexed` 和待補筆數 `pending`，包含歷史版本。
+
+`rebuild-index` 只補缺少的向量，逐筆寫入。補建期間新增的記憶可等下次執行再補。模型出錯時指令會停止，已完成的部分會保留。排除問題後可直接重跑。補建結果各欄位的意義如下。
+
+| 欄位 | 筆數 |
+| --- | --- |
+| `indexed` | 這次成功補建的向量 |
+| `skipped` | 計算期間資料有變動，這次略過的記憶 |
+| `pending` | 全庫仍缺向量的記憶 |
+| `blocked` | `pending` 中尚未確認的舊資料。補建時不會送給模型，請先核對，確認可用後再執行 `confirm-legacy` 和 `rebuild-index` |
+
+搜尋頁會顯示向量涵蓋範圍。篩選後只要有一筆缺少向量，網頁就會改用關鍵字搜尋。SQL 的 `SEMANTIC_MATCH` 只比對已有向量的記憶。
 
 ### 保存政策與清除
 
@@ -301,7 +415,7 @@ print(transpile(sql, model).sql)
 print(query_memory("demo.db", sql, model))
 ```
 
-[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。KnowledgeQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。透過 CLI 核准新增記憶時會同步更新索引。若直接修改資料表或更換模型，請重建索引。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) 會分別為查詢和記憶加上不同前綴。LocalE5 最多保留 512 個 token，取各 token 向量的平均值，產生 384 維向量。KnowledgeQL 會先正規化向量，再綁定參數。建索引和查詢須使用同一個模型。若要更換模型或在直接修改資料表後重建全部向量，請使用上例的 Python 函式 `knowledgeql.embedding.rebuild_index`。CLI 的 `rebuild-index` 只補缺漏。若維度不同，須另建向量表。測試資料的二維向量無法直接用於 E5。
 
 `transpile` 會回傳 SQL 和綁定參數，方便檢查。`query_memory` 會自行轉譯輸入，回傳由 tuple 組成的清單。沒有使用 SEMANTIC_MATCH 時可省略模型。若要換成本機其他模型，請依照 [Encoder](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/embedding.py) 實作 `dimensions`、`query(text)` 和 `passage(text)`。
 

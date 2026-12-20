@@ -61,7 +61,9 @@ Keywords of three or more characters use the FTS5 trigram index. One- and two-ch
 
 ## Import and review memories
 
-Both the browser and CLI can stage drafts. Enable browser approval and rejection with `--review`, or use the CLI. MCP remains read-only. Use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. After you confirm a preview, KnowledgeQL sends the masked source and **current memories in the selected group, excluding unconfirmed legacy entries**, also masked, to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+**v0.3 development features.** Run `python -m pip install -e .` from this checkout to use manual drafts, draft editing and approval without E5. The v0.2 snapshot above predates these features. With no chat model or E5, [create a draft by hand](#create-a-draft-by-hand), approve it and search by keyword.
+
+Both the browser and CLI can stage drafts. Enable browser approval and rejection with `--review`, or use the CLI. MCP remains read-only. For model-assisted drafting, use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. After you confirm a preview, KnowledgeQL sends the masked source and **current memories in the selected group, excluding unconfirmed legacy entries**, also masked, to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
 
 For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
 
@@ -74,17 +76,98 @@ llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 
 Use an existing v0.2 database or create a new one with `knowledgeql --db team.db init --theme Storage`. Enable imports at launch with a local chat model name.
 
 ```sh
-knowledgeql --db team.db --model .venv/e5 browse --llm qwen --llm-port 8080 --review
+knowledgeql --db team.db browse --llm qwen --llm-port 8080 --review
 ```
 
 1. Choose 匯入, select a theme and paste text or select a UTF-8 file (64 KiB including any BOM). Add literal strings to mask, one per line.
 2. Choose 預覽遮蔽結果. The browser sends the source to the local KnowledgeQL process for in-memory masking using the CLI rules. This step makes no model request or database write. Inspect the masked text, candidates, destination and retention policy. Expand the counts for line numbers and lengths. Return to edit (返回修改) or cancel (取消匯入) if needed.
 3. Choose 確認送出並建立草稿. The browser resubmits the same bytes with a single-use receipt valid for ten minutes. KnowledgeQL checks the preview again before calling the model. Changes to the input or candidates invalidate confirmation. Only validated output produces a pending draft, which holds the full masked text until review.
-4. Open 核對草稿與原文 or select 待審草稿 in the sidebar. Check the masked source, exact quotes, types and proposed changes. Choose 核准整批 to approve or 退回整批 to reject, then confirm. Approving a proposal records it as a proposal. Either decision clears the draft body. Alternatively run `knowledgeql --db team.db review 1` with the displayed ID. If the connection drops after confirmation, list pending drafts with `knowledgeql --db team.db review` before retrying.
+4. Open 核對草稿與原文 or select 待審草稿 in the sidebar. Check the masked source, exact quotes, types and proposed changes. If a type, content or quote is wrong, choose 編輯草稿 first; see [Edit a draft](#edit-a-draft). Then choose 核准整批 to approve or 退回整批 to reject, then confirm. Approving a proposal records it as a proposal. Either decision clears the draft body. Alternatively run `knowledgeql --db team.db review 1` with the displayed ID. If the connection drops after confirmation, list pending drafts with `knowledgeql --db team.db review` before retrying.
 
-The launch URL with `--review` grants access to **all pending masked drafts** in that database, including CLI drafts. Use `--llm` alone for import only. Review works without a chat server. Adding or replacing memories requires the matching local E5 directory via `--model`. The server checks the reviewed digest for both actions and rechecks the group on approval. Reject and reimport stale drafts. If a model adds a final period (`.` or `。`), the importer removes it from the quote only when the remaining text uniquely matches a complete source line. Other mismatches block staging.
+The launch URL with `--review` grants access to **all pending masked drafts** in that database, including CLI drafts. Use `--llm` alone for import only. Review works without a chat server. Add `--model .venv/e5` before `browse` to generate vectors on approval, or [index missing vectors later](#index-missing-vectors-later). The server checks the reviewed digest for both actions and rechecks the group on approval. Reject and reimport stale drafts. If a model adds a final period (`.` or `。`), the importer removes it from the quote only when the remaining text uniquely matches a complete source line. Other mismatches block staging.
 
 The browser sends neither a filename nor a path. Sources use the name `web-import.txt` and the SHA-256 of the submitted bytes. Optional `--codes`, `--masks` and `--domains` files are loaded at startup. Restart to reload changes. Manual masks and `--masks` share a limit of 50 entries of 200 characters each. Use `--llm-port` for the model and `--port` for the web page. Preview works with the model stopped. Keep the launch URL private because it grants access to enabled features on this computer. Demo mode and v0.1 files stay read-only.
+
+### Create a draft by hand
+
+From this checkout, run `knowledgeql --db team.db browse --manual --review` without a chat server. If the browser was started with `--llm`, select 手動建立草稿，不呼叫模型 before previewing.
+
+Choose 預覽遮蔽結果, check the masked text, choose a type and action, enter the content and copy an exact quote from the masked source. Choose 確認建立草稿 to submit up to 32 changes. Correct validation errors within the original ten-minute preview window. The draft still needs review. You can approve without E5.
+
+For the CLI, preview first and replace `PREVIEW_SHA256` with the returned `confirm` value. If the masked source contains 決定每天備份。, save this example as `changes.json`. Use `-` to read JSON from stdin.
+
+```json
+[{"quote":"決定每天備份。","type":"DECISION","content":"每天備份","action":"ADD","target_id":0}]
+```
+
+```sh
+knowledgeql --db team.db import meeting.txt --manual
+knowledgeql --db team.db import meeting.txt --manual --confirm PREVIEW_SHA256 --changes changes.json
+```
+
+### Accept a proposal, correct a typo or replace a decision
+
+Select the action when drafting by hand or editing a pending draft. Only a person can choose ACCEPT or CORRECT.
+
+- **提案通過 (ACCEPT)** Select the original proposal and quote the meeting that adopted it. The browser sets the type to DECISION. The archived proposal keeps its text and sources. Both records link to each other. Approving an ordinary new proposal still just records a proposal.
+- **更正 (CORRECT)** Fix a transcription error and supply a reason of up to 500 characters. Queries for past effective dates also show the corrected text. Version history shows the earlier wording.
+- **取代 (SUPERSEDE)** When the team changes course, select the previous decision and quote the new one. Approval ends the old interval and starts the next version.
+
+Both `--changes` and `revise` accept this format. Here #1 is a proposal and #2 a decision. Both quotes must occur in the masked source.
+
+```json
+[
+  {"action":"ACCEPT","target_id":1,"type":"DECISION","content":"Use DuckDB","quote":"We approved DuckDB."},
+  {"action":"CORRECT","target_id":2,"type":"DECISION","content":"Use SQLite","quote":"The name is SQLite.","reason":"Missing final e"}
+]
+```
+
+Run `knowledgeql --db team.db history 2` to inspect versions and events. If the theme changed, check the affected IDs, reject the stale draft and reimport.
+
+### Edit a draft
+
+The model can pick the wrong type, merge two points into one, or miss a replacement. Before approving, choose 編輯草稿 on the review page, or use `revise` in the CLI, to change a pending draft:
+
+- Change the type, content and quote. The quote must be copied exactly from the masked source as one continuous passage.
+- Choose add, add evidence, correct, replace or accept a proposal. Adding evidence, correcting and replacing require a current memory of the same type. The list shows masked candidates from the preview.
+- Split one change in two, merge it with the next, delete it or add another. A merged quote covers both passages and the text between them.
+
+On save the server checks every change as it does on import: the quote matches exactly, nothing repeats, and a replacement target exists and has the same type. Content or a correction reason that looks like a key, IP address, internal URL, customer code or masked text is refused; use the placeholder from the source instead. The checks use the rule files given when the page started, and `--codes`, `--masks` and `--domains` also work with `--review` alone. A failed save leaves the draft unchanged and points to the change that failed. A successful save issues a new digest, and the old one can no longer approve, reject or edit the draft. If the theme changed after the import, the draft can no longer be edited; reject it and import again.
+
+Approval still writes the whole draft in one transaction. The draft counts its edits, and after approval or rejection only the count remains, not the text before or after. Approved corrections persist separately in `memory_events`. Anyone with history access can see the masked before and after text, reason, timestamp and episode ID. Corrections cannot erase old text. Older drafts without candidates can only target memories already selected by the model.
+
+### Backdated effective dates and time zones
+
+A decision made in May may only be recorded in December. Each change in a draft (manual staging, the draft editor, CLI `import` and `revise`) can carry `effective`:
+
+- Omitted or an empty string: takes effect when approved.
+- `"unknown"`: the effective date is unknown. The approval time is recorded and the page shows 生效日待確認.
+- `"YYYY-MM-DD"`: takes effect at local midnight on that date. Pair it with a UTC offset such as `+08:00` or `+00:00`. The date cannot be later than today.
+
+On the web page the 顯示時區 select supplies the offset: 臺灣時間 is `+08:00` and UTC is `+00:00`. The browser remembers the choice. CLI `import` and `revise` fill missing offsets from `--timezone`, which defaults to `+08:00`. A date is not allowed on a DUPLICATE.
+
+```json
+[{"quote": "5 月 4 日起改用 Redis 快取。", "type": "DECISION", "content": "改用 Redis 快取",
+  "action": "ADD", "target_id": 0, "effective": "2026-05-04"}]
+```
+
+```sh
+knowledgeql --db team.db import notes.txt --manual --confirm PREVIEW_SHA256 --changes changes.json --timezone +08:00
+```
+
+Four times are kept apart: the event date (the source's discussion or publication date), the import time (收錄於), the effective time (`valid_from`) and the approval time (核准於). Every memory approved from now on records its time basis in the new optional table `memory_times`: effective on approval, a stated date with its offset, or an unknown date. Older memories have no such row, and their page shows 舊資料：生效時間取自寫入時間，尚未確認. A memory with a stated date shows a line such as 生效日依紀錄補登（UTC+08:00）· 核准於 2026-12-20 16:45.
+
+The recent-changes feed is ordered by approval time. A decision approved in December with effect from 4 May appears as 「12-20 核准 · 自 2026-05-04 起生效」. `VALID_AT` keeps UTC date semantics regardless of the display zone.
+
+When a replacement or an acceptance states a date, the old version ends on that date instead of at approval. The date must be after the old version's start, otherwise the change is rejected with reason `overlap`. A correction can change only the effective date and leave the content and vector untouched. If the corrected memory followed an earlier version whose end equals its old start, that earlier end moves too, and the new date must be after the earlier version's start. The event records the old and new start with the reason, and version history shows 生效日由 2026-12-20 改為 2026-03-01. `"unknown"` is not allowed for a correction.
+
+When approval would change any past validity period, the draft lists `affects`: the memory id, which end moves, and the before and after values. Approval is refused until you confirm, and nothing is written before then. Tick 「我已確認上述版本的生效期間要改動」 on the web page, pass `--confirm-overlap` on the CLI, or send `"overlap": true` to the API. Only a literal true counts. Any other value returns 409 `Overlap unconfirmed` with the affected ids. If another draft changes the dates first, other drafts on that theme go stale and need a new review.
+
+```sh
+knowledgeql --db team.db approve 2 --digest REVIEWED_SHA256 --confirm-overlap
+```
+
+When staging or revising on the web, a malformed date, a date later than today, a missing or invalid offset, or a date on a DUPLICATE returns reason `date`. A conflicting interval returns `overlap`. Responses carry only the position and reason, never the submitted text. Reconstructing everything the system knew at a past moment is out of scope.
 
 ### Sources and original documents
 
@@ -107,11 +190,9 @@ Use `--source-url` for the original link. Types for `--source-type` are `meeting
 
 ### CLI import and review
 
-From the repository root, use fresh paths for both files. The new database has group 1 and a 384-dimensional index. Existing KnowledgeQL databases get a review table on first successful import. Use an existing group and a compatible encoder.
+From the repository root, use fresh paths for both files. The new database has group 1 and a 384-dimensional index. Existing KnowledgeQL databases get a review table on first successful import. Use an existing group.
 
 ```sh
-python -m pip install -r requirements-local.txt
-python scripts/download_e5.py
 knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
 knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
@@ -130,21 +211,54 @@ Import accepts one nonempty UTF-8 document or transcript up to 64 KiB and at mos
 
 | Action | What approval does |
 | --- | --- |
-| ADD | Insert a new active memory and its vector |
+| ADD | Insert a new active memory |
 | DUPLICATE | Link new evidence to the existing memory without changing its content |
+| ACCEPT | Archive the proposal and create a separate decision linked to it |
+| CORRECT | Record the before and after text and reason, keeping the ID, type and effective interval |
 | SUPERSEDE | End the old version and create a linked successor at the same UTC second |
 
-KnowledgeQL compares same-type content within the current group after Unicode NFC and whitespace normalization. The LLM proposes semantic duplicates and explicit replacements. Unknown, repeated or incompatible targets fail validation. If any item is wrong, run `knowledgeql --db team.db reject 1` and reimport. Approval is all-or-nothing. Replace 1 with the actual review ID and REVIEWED_SHA256 with the full digest from the reviewed output.
+KnowledgeQL compares same-type content within the current group after Unicode NFC and whitespace normalization. The LLM proposes semantic duplicates and explicit replacements. Unknown, repeated or incompatible targets fail validation. If an item is wrong, edit the draft, or run `knowledgeql --db team.db reject 1` and reimport. To edit, save the `changes` from `review 1` as a JSON file, keep `quote`, `type`, `content`, `action` and `target_id` in each (plus `reason` only for corrections), make the changes and run the command below. It applies the same checks as [Edit a draft](#edit-a-draft) and prints the new digest. Use `-` as the file name to read from stdin.
 
 ```sh
-knowledgeql --db team.db --model .venv/e5 approve 1 --digest REVIEWED_SHA256
+knowledgeql --db team.db revise 1 changes.json --digest REVIEWED_SHA256
+```
+
+Approval is all-or-nothing. Replace 1 with the actual review ID and REVIEWED_SHA256 with the full digest from the reviewed output.
+
+```sh
+knowledgeql --db team.db approve 1 --digest REVIEWED_SHA256
 knowledgeql --db team.db query "SELECT id, content FROM current_memories WHERE type = 'DECISION'"
 knowledgeql --db team.db evidence 1
 ```
 
-Vectors are prepared before the write lock. Inside BEGIN IMMEDIATE the writer rechecks the pending digest and group snapshot. A stale batch must be rejected and reimported. A version must have been active for at least one timestamp tick before replacement. One transaction commits the raw source, quoted episodes, links, versions, FTS5, vectors and review state. Failures roll back the batch. Evidence-only approvals need no encoder. Use the returned memory ID for evidence.
+If configured, E5 prepares vectors before the write lock. Inside BEGIN IMMEDIATE the writer rechecks the pending digest and group snapshot. A stale batch must be rejected and reimported. A version must have been active for at least one timestamp tick before replacement. One transaction commits the raw source, quoted episodes, links, versions, FTS5, any generated vectors and review state. Failures roll back the batch. Use the returned memory ID for evidence.
 
 `memory_reviews` is excluded from the query allowlist. Restrict database file access.
+
+### Index missing vectors later
+
+To approve without E5, omit `--model` and unset `KNOWLEDGEQL_E5_DIR`. The approval result’s `pending` field counts new or corrected memories in this batch that still need vectors, including replacements and decisions created from proposals. A correction removes the vector for the old text. Adding evidence leaves existing vectors intact.
+
+Check database-wide progress with the first command. Local E5 indexing requires a writable v0.2 database and a 384-dimensional index. Before running the second, follow [Local semantic search](#local-semantic-search) to install the optional packages and download E5 if needed. Use the same model that built any existing vectors.
+
+```sh
+knowledgeql --db team.db index-status
+knowledgeql --db team.db --model .venv/e5 rebuild-index
+knowledgeql --db team.db index-status
+```
+
+`index-status` reports `total`, `indexed` and `pending` counts across the database, including older versions.
+
+The CLI command `rebuild-index` fills only missing vectors and commits each one separately. Rerun it to pick up memories added during indexing. An encoder error stops the command. Once you fix the error, the next run resumes from the remaining gaps.
+
+| Field | What `rebuild-index` counts |
+| --- | --- |
+| `indexed` | Vectors written in this run |
+| `skipped` | Memories skipped because data changed during indexing |
+| `pending` | Memories still missing vectors across the database |
+| `blocked` | Unconfirmed legacy memories included in `pending`. Indexing never sends these to the model. Review them, run `confirm-legacy` for those you approve, then rerun `rebuild-index`. |
+
+The search page reports vector coverage. If any filtered memory lacks a vector, the browser falls back to keywords. SQL `SEMANTIC_MATCH` only matches indexed memories.
 
 ### Retention and clearing
 
@@ -298,7 +412,7 @@ print(transpile(sql, model).sql)
 print(query_memory("demo.db", sql, model))
 ```
 
-[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. KnowledgeQL normalizes vectors before binding. Use the same model for indexing and search. Approval updates the index automatically. Rebuild after direct table edits or model changes. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
+[Multilingual E5](https://huggingface.co/intfloat/multilingual-e5-small) uses separate query and passage prefixes. LocalE5 truncates to 512 tokens, averages token representations and produces 384 dimensions. KnowledgeQL normalizes vectors before binding. Use the same model for indexing and search. To replace all vectors after direct table edits or a model change, use the Python function `knowledgeql.embedding.rebuild_index` above. The CLI command `rebuild-index` only fills gaps. A different dimension needs a new vector table. The two-dimensional test fixture is incompatible with E5.
 
 `transpile` returns SQL and bound parameters for inspection. `query_memory` compiles its input independently and returns tuples. Omit the encoder for queries without SEMANTIC_MATCH. To use another local encoder, implement `dimensions`, `query(text)` and `passage(text)` as in [Encoder](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/knowledgeql/embedding.py).
 
