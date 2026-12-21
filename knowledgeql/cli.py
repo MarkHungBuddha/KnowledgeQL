@@ -24,6 +24,8 @@ def configure(ctx: typer.Context,
               model: Path | None = typer.Option(None, "--model", envvar="KNOWLEDGEQL_E5_DIR",
                                                 file_okay=False)):
     """Set the database and optional local E5 directory before the command."""
+    if ctx.invoked_subcommand == "key":
+        return
     if ctx.invoked_subcommand == "browse":
         ctx.obj = (db, model)
         return
@@ -48,6 +50,54 @@ def emit(method, *args):
     except (ValueError, sqlite3.Error, OSError, OverflowError) as exc:
         typer.echo(f"KnowledgeQL: {exc}", err=True)
         raise typer.Exit(1) from exc
+
+
+class Provider(str, Enum):
+    openai = "openai"
+    anthropic = "anthropic"
+    gemini = "gemini"
+
+
+keys = typer.Typer(no_args_is_help=True, help="Manage API keys in the system credential store.")
+app.add_typer(keys, name="key")
+
+
+@keys.command("set")
+def set_key(provider: Provider):
+    """Enter a key interactively. Never put it in command arguments."""
+    from getpass import getpass, GetPassWarning
+    import warnings
+    from .credentials import save_key
+
+    def run():
+        if not sys.stdin.isatty():
+            raise ValueError("Use an interactive terminal for hidden input")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", GetPassWarning)
+            try:
+                secret = getpass(f"{provider.value} API key: ")
+            except (GetPassWarning, EOFError):
+                raise ValueError("Hidden input unavailable") from None
+        save_key(provider.value, secret)
+        return {"saved": provider.value}
+    emit(run)
+
+
+@keys.command("status")
+def key_status():
+    """List credential sources without printing secrets or calling a model."""
+    from .credentials import key_source
+    emit(lambda: {p.value: key_source(p.value) for p in Provider})
+
+
+@keys.command("delete")
+def delete_key(provider: Provider):
+    """Remove the system entry. Environment variables are unaffected."""
+    from .credentials import delete_key as remove
+    def run():
+        remove(provider.value)
+        return {"removed": provider.value}
+    emit(run)
 
 
 def sql_input(sql: str) -> str:
@@ -135,10 +185,11 @@ TIMEZONE = typer.Option("+08:00", "--timezone",
 
 
 @app.command("import")
-def import_file(ctx: typer.Context, file: Path, llm: str | None = typer.Option(None),
+def import_file(ctx: typer.Context, file: Path,
+                provider: Provider | None = typer.Option(None, help="Send masked data externally on confirmation."),
                 manual: bool = typer.Option(False, "--manual", help="Create a draft without a model."),
                 changes: Path | None = typer.Option(None, "--changes", dir_okay=False, allow_dash=True),
-                group: int = 1, port: int = 8080,
+                group: int = 1,
                 source_type: str = "", source_title: str = "", source_date: str = "",
                 source_author: str = "", source_url: str = "", source_location: str = "",
                 zone: str = TIMEZONE,
@@ -153,21 +204,23 @@ def import_file(ctx: typer.Context, file: Path, llm: str | None = typer.Option(N
     """Preview a masked UTF-8 document, then stage it with --confirm. No memory is published."""
     def run():
         rules = redact.Rules.from_files(codes, masks, domains)
-        if manual == (llm is not None):
-            raise ValueError("Choose either --manual or --llm MODEL")
+        if manual == (provider is not None):
+            raise ValueError("Choose either --manual or --provider NAME")
+        remote = provider.value if provider else None
         if (changes is not None) != (manual and confirm is not None):
             raise ValueError("Use --changes FILE only with --manual and --confirm, and supply all three")
         metadata = dict(kind=source_type, title=source_title, date=source_date,
                         author=source_author, url=source_url, location=source_location)
         if confirm is None:
-            result = write.preview(ctx.obj.path, file, group, llm, port, rules, metadata=metadata)
+            result = write.preview(ctx.obj.path, file, group, None, 8080, rules, metadata=metadata, provider=remote)
             if manual:
                 return result
+            typer.echo(f"External provider: {remote}. API charges may apply on confirmation.", err=True)
             typer.echo(f"Nothing was sent. Masked: {result['masked'] or 'none'}. "
                        f"Would send {len(result['candidates'])} existing memories to "
                        f"{result['destination']['url']}.", err=True)
             return result
-        return write.stage(ctx.obj.path, file, group, llm, port, confirm, rules, metadata=metadata,
+        return write.stage(ctx.obj.path, file, group, None, 8080, confirm, rules, metadata=metadata, provider=remote,
                            items=_read_changes(changes, zone) if changes is not None else None)
     emit(run)
 
@@ -286,9 +339,8 @@ def serve(ctx: typer.Context,
 @app.command()
 def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="Open the built-in synthetic sample."),
            review: bool = typer.Option(False, "--review", help="Allow reading and deciding pending drafts."),
-           llm: str | None = typer.Option(None, "--llm", help="Enable draft imports with this local model."),
            manual: bool = typer.Option(False, "--manual", help="Enable draft imports without a model."),
-           llm_port: int = typer.Option(8080, "--llm-port", min=1, max=65535),
+           byok: bool = typer.Option(False, "--byok", help="Offer opt-in hosted draft imports."),
            codes: Path | None = typer.Option(None, "--codes", **RULE_FILE),
            masks: Path | None = typer.Option(None, "--masks", **RULE_FILE),
            domains: Path | None = typer.Option(None, "--domains", **RULE_FILE),
@@ -307,21 +359,20 @@ def browse(ctx: typer.Context, demo: bool = typer.Option(False, "--demo", help="
     elif not db.is_file():
         raise typer.BadParameter("Database file does not exist", param_hint="--db")
     try:
-        if manual and llm is not None:
-            raise ValueError("Use --manual alone to disable model calls, or --llm for both modes")
-        if llm is None and not manual and not review and (codes or masks or domains):
-            raise ValueError("Masking rules require --llm or --review or --manual")
+        if manual and byok:
+            raise ValueError("Choose --manual or --byok. BYOK also allows manual imports.")
+        if not manual and not byok and not review and (codes or masks or domains):
+            raise ValueError("Masking rules require imports or review")
         rules = redact.Rules.from_files(codes, masks, domains)
-        imports = None
-        if manual or llm is not None:
-            imports = Imports(llm, llm_port, rules)
+        imports = Imports(rules, byok=byok) if manual or byok else None
         with open_browser_server(db, model, port, imports=imports, review=review,
                                  rules=rules) as server:
             source = "synthetic sample" if demo else db.name
             access = "draft imports enabled" if imports else "read-only"
             if review:
                 access = "draft review enabled" + (" with imports" if imports else "")
-            typer.echo(f"KnowledgeQL ({source}, {access}, this computer only)")
+            scope = "external requests optional" if byok else "this computer only"
+            typer.echo(f"KnowledgeQL ({source}, {access}, {scope})")
             typer.echo(f"Open: {server.url}")
             typer.echo("Press Ctrl+C to stop." + (" The sample is deleted on exit." if demo else ""))
             if open_browser:

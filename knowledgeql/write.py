@@ -14,11 +14,12 @@ import re
 from typing import Literal
 from unicodedata import normalize
 
-from . import sources, RETENTION, initialize, load_vec
+from . import cloud, sources, RETENTION, initialize, load_vec
 from .embedding import Encoder, LocalE5, vector
 from pydantic import Field
 
-from .extraction import Claim, extract
+from .extraction import MAX_CHANGES, Claim, extract
+from .meetings import outline
 from .redact import LABELS, Rules, Table, find
 from .upgrade import index_dimensions, require_writable
 from .catalog import index_status
@@ -365,8 +366,10 @@ def _read(file: Path | bytes) -> tuple[str, str]:
     return source, hashlib.sha256(data).hexdigest()
 
 
-def _prepare(path, file, group, model, port, rules, metadata):
+def _prepare(path, file, group, model, port, rules, metadata, provider=None):
     """Mask the source and candidates in memory. Nothing is sent or stored here."""
+    if provider is not None and model is not None:
+        raise ValueError("Choose a local model or one external provider")
     if model is not None and (not model.strip() or not 1 <= port <= 65535):
         raise ValueError("Expected a local model name and TCP port")
     source, sha256 = _read(file)
@@ -389,33 +392,51 @@ def _prepare(path, file, group, model, port, rules, metadata):
         destination=None if model is None else dict(
             url=f"http://127.0.0.1:{port}/v1/chat/completions", model=model),
     )
+    if provider is not None:
+        preview["destination"] = cloud.destination(provider)
+    elif model is not None and (points := outline(masked)):
+        preview["meeting"] = dict(points=len(points), classify=sum(p.kind is None for p in points))
     return preview, _hash(_json([preview, {k: v for k, v in fields.items() if v}])), table
 
 
 def preview(path: Path, file: Path | bytes, group: int, model: str | None, port: int,
-            rules: Rules | None = None, *, metadata: dict | None = None) -> dict:
+            rules: Rules | None = None, *, metadata: dict | None = None,
+            provider: str | None = None) -> dict:
     """Show what an import would send and to where, without sending or saving anything."""
-    shown, confirm, _ = _prepare(path, file, group, model, port, rules, metadata)
-    return {**shown, "sent": False, "saved": False, "confirm": confirm,
-            "next": "Use --manual --changes FILE --confirm DIGEST after checking the preview."
-            if model is None else "Check the masked source and the candidates. To send them, run the same "
-                    "import again with --confirm and this digest."}
+    shown, confirm, _ = _prepare(path, file, group, model, port, rules, metadata, provider)
+    if provider is not None:
+        step = ("Check the masked source and existing memories. Repeat with --provider " + provider +
+                " --confirm DIGEST to send them externally. API charges may apply.")
+    elif model is None:
+        step = "Use --manual --changes FILE --confirm DIGEST after checking the preview."
+    elif "meeting" in shown:
+        step = ("Check the masked minutes. Repeat with --confirm DIGEST to classify individual notes "
+                "locally without sending existing memories.")
+    else:
+        step = ("Check the masked source and the candidates. To send them, run the same "
+                "import again with --confirm and this digest.")
+    return {**shown, "sent": False, "saved": False, "confirm": confirm, "next": step}
 
 
 def stage(path: Path, file: Path | bytes, group: int, model: str | None, port: int, confirm: str,
           rules: Rules | None = None, *, metadata: dict | None = None,
-          items: list | None = None) -> dict:
-    shown, digest, table = _prepare(path, file, group, model, port, rules, metadata)
+          items: list | None = None, provider: str | None = None) -> dict:
+    shown, digest, table = _prepare(path, file, group, model, port, rules, metadata, provider)
     if confirm != digest:
         raise ValueError("The preview no longer matches; run import without --confirm and "
                          "check it again. Nothing was sent.")
     masked, candidates = shown["source"], shown["candidates"]
-    if model is None:
+    if model is None and provider is None:
         claims = _manual_claims(items, rules)
     else:
         if items is not None:
             raise ValueError("Manual changes require a manual preview")
-        claims = extract(masked, candidates, model, port)
+        if provider is not None:
+            target = shown["destination"]
+            claims = cloud.extract(masked, candidates, target)
+            model = provider + "/" + target["model"]
+        else:
+            claims = extract(masked, candidates, model, port)
         for claim in claims:
             found = table.leaks(claim.content) or table.leaks(claim.quote)
             if found:
@@ -487,9 +508,6 @@ def candidates(draft: dict) -> list[dict]:
     if "candidates" in draft:
         return draft["candidates"]
     return list({c["before"]["id"]: c["before"] for c in draft["changes"] if c.get("before")}.values())
-
-
-MAX_CHANGES = 32
 
 
 def _manual_claims(items: list, rules: Rules | None) -> list[Claim]:

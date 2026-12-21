@@ -6,9 +6,9 @@ English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/mai
 
 **[Quick start](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md)** · Look up a sample decision and its source in a local web page without downloading a model, or let Codex, Claude Code, GitHub Copilot and Grok Build query the same data.
 
-KnowledgeQL stores a project's decisions, proposals, rules and facts as memories, each linked to the original record. Someone taking over a project can find what is in use now, what came before, which proposals have not passed, and which record supports each answer.
+KnowledgeQL stores a project's decisions, proposals, rules and facts as memories, each linked to the original record. Someone taking over a project can find what is in use now, what came before, which proposals have not passed, and which record supports each memory.
 
-It is for developers who keep project knowledge on their own computer. Most people browse, import and review in a local web page. People who know SQL can use the CLI, and AI agents query through read-only MCP tools. People and agents read the same data, so they get the same versions and sources. The database stays on your computer. Imports mask sensitive text first and reach only the model server you name on 127.0.0.1, after you confirm.
+It is for developers who keep project knowledge on their own computer. Most people browse, import and review in a local web page. People who know SQL can use the CLI, and AI agents query through read-only MCP tools. People and agents read the same data, so they get the same versions and sources. The database stays on your computer. Manual imports stay local. Automatic drafting requires your own API key and confirmation before masked text goes to a provider.
 
 ## Start with the local web page (v0.2 development snapshot)
 
@@ -61,36 +61,44 @@ Keywords of three or more characters use the FTS5 trigram index. One- and two-ch
 
 ## Import and review memories
 
-**v0.3 development features.** Run `python -m pip install -e .` from this checkout to use manual drafts, draft editing and approval without E5. The v0.2 snapshot above predates these features. With no chat model or E5, [create a draft by hand](#create-a-draft-by-hand), approve it and search by keyword.
+**v0.3 development features.** Run `python -m pip install -e .` from this checkout to use manual drafts, draft editing and approval without E5. The v0.2 snapshot above predates these features. Without a model, [create a draft by hand](#create-a-draft-by-hand), approve it and search by keyword.
 
-Both the browser and CLI can stage drafts. Enable browser approval and rejection with `--review`, or use the CLI. MCP remains read-only. For model-assisted drafting, use a trusted local chat server that accepts JSON Schema at `POST /v1/chat/completions`. After you confirm a preview, KnowledgeQL sends the masked source and **current memories in the selected group, excluding unconfirmed legacy entries**, also masked, to 127.0.0.1 on the specified port. Check that the process does not forward requests elsewhere.
+Both the browser and CLI can stage drafts. Use `--manual` to draft locally without a model. Automatic drafting uses your own API key (BYOK) for OpenAI, Anthropic or Gemini. Approval and rejection are separate actions. MCP remains read-only.
 
-For a small smoke test, start [llama.cpp](https://github.com/ggml-org/llama.cpp) with [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) in a separate terminal. Supply your actual GGUF path. Small models can misclassify decisions and miss replacements.
+### Set up a provider for automatic drafts
+
+For the system credential store, run these commands from the checkout. Replace `openai` with `anthropic` or `gemini` as needed. Enter the key at the hidden prompt.
 
 ```sh
-llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
+python -m pip install -e ".[byok]"
+knowledgeql key set openai
+knowledgeql key status
 ```
+
+Alternatively, set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` (also accepts `GOOGLE_API_KEY`) before launch. Environment variables take precedence. `knowledgeql key delete openai` removes only the system entry. Status reports the key source without displaying the secret or testing the API.
+
+**Check what leaves your computer.** After confirmation the selected provider receives the entire masked document, including meeting minutes, and the masked current memories in that theme, excluding unconfirmed legacy entries. Masking can miss sensitive details. Use manual drafting if the material must stay local. The provider may charge for a request even if it times out. KnowledgeQL sends one request with no automatic retry or fallback. It uses the returned line numbers to extract quotes locally. Check each claim against its quote before approval.
 
 ### Browser imports
 
-Use an existing v0.2 database or create a new one with `knowledgeql --db team.db init --theme Storage`. Enable imports at launch with a local chat model name.
+Use an existing v0.2 database or create a new one with `knowledgeql --db team.db init --theme Storage`. Enable provider selection and manual drafts at launch.
 
 ```sh
-knowledgeql --db team.db browse --llm qwen --llm-port 8080 --review
+knowledgeql --db team.db browse --byok --review
 ```
 
-1. Choose 匯入, select a theme and paste text or select a UTF-8 file (64 KiB including any BOM). Add literal strings to mask, one per line.
+1. Choose 匯入, select a provider under 建稿方式, choose a theme and paste text or select a UTF-8 file (64 KiB including any BOM). Add literal strings to mask, one per line.
 2. Choose 預覽遮蔽結果. The browser sends the source to the local KnowledgeQL process for in-memory masking using the CLI rules. This step makes no model request or database write. Inspect the masked text, candidates, destination and retention policy. Expand the counts for line numbers and lengths. Return to edit (返回修改) or cancel (取消匯入) if needed.
-3. Choose 確認送出並建立草稿. The browser resubmits the same bytes with a single-use receipt valid for ten minutes. KnowledgeQL checks the preview again before calling the model. Changes to the input or candidates invalidate confirmation. Only validated output produces a pending draft, which holds the full masked text until review.
+3. Tick the consent box for this request and choose the button naming the provider. The browser resubmits the same bytes with a single-use receipt valid for ten minutes. KnowledgeQL checks the preview again before calling the model. Changes to the input or candidates invalidate confirmation. Only validated output produces a pending draft, which holds the full masked text until review.
 4. Open 核對草稿與原文 or select 待審草稿 in the sidebar. Check the masked source, exact quotes, types and proposed changes. If a type, content or quote is wrong, choose 編輯草稿 first; see [Edit a draft](#edit-a-draft). Then choose 核准整批 to approve or 退回整批 to reject, then confirm. Approving a proposal records it as a proposal. Either decision clears the draft body. Alternatively run `knowledgeql --db team.db review 1` with the displayed ID. If the connection drops after confirmation, list pending drafts with `knowledgeql --db team.db review` before retrying.
 
-The launch URL with `--review` grants access to **all pending masked drafts** in that database, including CLI drafts. Use `--llm` alone for import only. Review works without a chat server. Add `--model .venv/e5` before `browse` to generate vectors on approval, or [index missing vectors later](#index-missing-vectors-later). The server checks the reviewed digest for both actions and rechecks the group on approval. Reject and reimport stale drafts. If a model adds a final period (`.` or `。`), the importer removes it from the quote only when the remaining text uniquely matches a complete source line. Other mismatches block staging.
+The launch URL with `--review` grants access to **all pending masked drafts** in that database, including CLI drafts. Use `--byok` alone for import only. Use `--review` alone for review only. Add `--model .venv/e5` before `browse` to generate vectors on approval, or [index missing vectors later](#index-missing-vectors-later). The server checks the reviewed digest for both actions and rechecks the group on approval. Reject and reimport stale drafts.
 
-The browser sends neither a filename nor a path. Sources use the name `web-import.txt` and the SHA-256 of the submitted bytes. Optional `--codes`, `--masks` and `--domains` files are loaded at startup. Restart to reload changes. Manual masks and `--masks` share a limit of 50 entries of 200 characters each. Use `--llm-port` for the model and `--port` for the web page. Preview works with the model stopped. Keep the launch URL private because it grants access to enabled features on this computer. Demo mode and v0.1 files stay read-only.
+The browser sends neither a filename nor a path. Sources use the name `web-import.txt` and the SHA-256 of the submitted bytes. Optional `--codes`, `--masks` and `--domains` files are loaded at startup. Restart to reload changes. Manual masks and `--masks` share a limit of 50 entries of 200 characters each. Use `--port` for the web page. Keep the launch URL private because it grants access to enabled features on this computer. Demo mode and v0.1 files stay read-only.
 
 ### Create a draft by hand
 
-From this checkout, run `knowledgeql --db team.db browse --manual --review` without a chat server. If the browser was started with `--llm`, select 手動建立草稿，不呼叫模型 before previewing.
+From this checkout, run `knowledgeql --db team.db browse --manual --review` without a model. With `--byok`, 建稿方式 defaults to 手動建立草稿，不呼叫模型.
 
 Choose 預覽遮蔽結果, check the masked text, choose a type and action, enter the content and copy an exact quote from the masked source. Choose 確認建立草稿 to submit up to 32 changes. Correct validation errors within the original ten-minute preview window. The draft still needs review. You can approve without E5.
 
@@ -181,7 +189,7 @@ During import, optionally specify a title, type, discussion or publication date 
 The following commands preview an import, list cited sources and show one source. Repeat the first command with the same options plus `--confirm` and the digest to stage. Replace 9 with an actual source ID.
 
 ```sh
-knowledgeql --db team.db import meeting.txt --llm qwen --source-type meeting --source-title "Storage review" --source-date 2026-04-08 --source-author "Platform" --source-location "Item 2"
+knowledgeql --db team.db import meeting.txt --provider openai --source-type meeting --source-title "Storage review" --source-date 2026-04-08 --source-author "Platform" --source-location "Item 2"
 knowledgeql --db team.db sources
 knowledgeql --db team.db sources 9
 ```
@@ -195,8 +203,8 @@ From the repository root, use fresh paths for both files. The new database has g
 ```sh
 knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
-knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
-knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080 --confirm PREVIEW_SHA256
+knowledgeql --db team.db import meeting.txt --group 1 --provider openai
+knowledgeql --db team.db import meeting.txt --group 1 --provider openai --confirm PREVIEW_SHA256
 knowledgeql --db team.db review
 knowledgeql --db team.db review 1
 ```
@@ -277,7 +285,7 @@ Clearing works at three levels:
 | Copies outside the file | The rollback journal of a transaction may stay on disk after it is deleted; file-system snapshots, cloud sync and backups keep the version they saw. Only deleting or rotating those copies removes them |
 
 
-Run the test command above with `KNOWLEDGEQL_E5_DIR=.venv/e5`, `KNOWLEDGEQL_LLM_PORT=8080` and `KNOWLEDGEQL_LLM=qwen` set in your environment to include the real local pipeline. The default suite uses a loopback test server, fixed vectors and injected database failures.
+Run the test command above with `KNOWLEDGEQL_E5_DIR=.venv/e5`, `KNOWLEDGEQL_LLM_PORT=8080` and `KNOWLEDGEQL_LLM=qwen` set in your environment to include experimental local extraction tests. The CLI and browser use BYOK for automatic imports. The default suite uses a loopback test server, fixed vectors and injected database failures.
 
 ## Upgrade a v0.1 database
 

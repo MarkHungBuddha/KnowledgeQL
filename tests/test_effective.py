@@ -156,6 +156,27 @@ class EffectiveDateTests(unittest.TestCase):
         self.assertEqual((recent["kind"], recent["old_from"], recent["new_from"]),
                          ("corrected", june, at("2026-03-01")))
 
+    def test_failed_redate_restores_intervals_times_and_event_history(self):
+        change = item("SQLite", "3 月 1 日起採用 SQLite。", action="CORRECT", target=2,
+                      reason="補登生效日", effective="2026-03-01", timezone="+08:00")
+        self.approve(self.manual(change), overlap=True)
+        draft = self.manual(change | dict(quote="查對紀錄後，確認是 4 月 1 日。", effective="2026-04-01"))
+
+        def snapshot():
+            return (self.rows("SELECT id, valid_from, valid_to FROM memories WHERE id IN (1,2) ORDER BY id"),
+                    self.rows("SELECT * FROM memory_times WHERE memory_id=2"),
+                    self.rows("SELECT old_from, new_from FROM memory_events WHERE memory_id=2 ORDER BY rowid"))
+
+        before = snapshot()
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("""CREATE TRIGGER fail_approval BEFORE UPDATE OF state ON memory_reviews
+                          WHEN NEW.state='APPROVED'
+                          BEGIN SELECT RAISE(ABORT, 'late failure'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "late failure"):
+            self.approve(draft, overlap=True)
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(write.review(self.path)["pending"], [draft["id"]])
+
     def test_correction_cannot_start_before_the_version_it_followed(self):
         with self.assertRaises(write.InvalidChange) as caught:
             self.manual(item("SQLite", "SQLite 早在 2025 年就採用。", action="CORRECT", target=2,

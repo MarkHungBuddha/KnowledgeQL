@@ -150,7 +150,7 @@ Checked on 2026-12-20 with Windows 11, Python 3.14.7 and synthetic data. The web
 
 | Check | Result |
 | --- | --- |
-| Read-only by default | Without `browse --llm`, import POSTs return 405. The bundled sample and v0.1 files refuse to enable imports. |
+| Read-only by default | With imports disabled, import POSTs return 405. The bundled sample and v0.1 files refuse to enable imports. |
 | Request limits | Imports are refused on a wrong Host, Origin, session, same-origin check or custom header. Extra file paths, SQL, models, destinations and rule files are refused, as are invalid UTF-8, empty files, NUL bytes and sources over 64 KiB. |
 | Masking and cancel | The source holds a key, an IP, an internal URL, a customer code and text masked by hand, and an existing memory holds an IP. The preview shows only placeholders. After cancelling, the model has received 0 requests and the database bytes are unchanged. |
 | Confirm and draft | Changing the text, the extra masks or the theme data, or using an expired digest, never calls the model. Sending the same digest twice creates one pending draft. The source and memories the model receives match the masked preview. When the model returns a planted value, the database is unchanged and the response does not repeat it. |
@@ -258,3 +258,9 @@ The built-in browser used a temporary database with no models loaded. At desktop
 Reconstructing what the system knew at a past moment is not part of this change.
 
 With local Qwen, E5, the v0.1.0 Python and `GITHUB_ACTIONS=true`, all 154 tests pass. Without a chat model, 2 of the 154 are skipped. The three web JS modules pass `node --check`, and `git diff --check` is clean.
+
+## Development build — draft imports
+
+The CLI and local web page offer manual drafting and optional hosted drafting with a user-supplied key. The earlier Markdown minutes experiment remains available in the local extraction code. Its timings do not measure hosted imports. The browser tests use a temporary database and simulated providers. They check the masked preview, destination, confirmation, and refusal to send data without consent. No live provider was contacted.
+
+With local E5 and the v0.1.0 interpreter, 180 of 182 tests passed. The two optional tests that need a running local chat model were skipped. The three browser modules passed the JavaScript syntax check. Filtered E5 search found the expected record in the first five results in 21 of 24 cases.

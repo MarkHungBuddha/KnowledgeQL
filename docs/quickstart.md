@@ -52,16 +52,16 @@ Check that the query returns
 "$py" -m knowledgeql browse --demo
 ```
 
-Your browser opens a page served only on 127.0.0.1, and the terminal prints the address with a per-launch token. This is a separate synthetic sample in Traditional Chinese, kept in a temporary folder and unrelated to `agent-demo.db`. Try to answer the four questions below. Open a memory to see its version history and source excerpt.
+Your browser opens a page served only on 127.0.0.1, and the terminal prints the address with a per-launch token. This is a separate synthetic sample in Traditional Chinese, kept in a temporary folder and unrelated to `agent-demo.db`. Search for `SQLite` and open 本機資料庫改用 SQLite to see the version history and source excerpt. Then look for `DuckDB` in the proposals list.
 
-| Question | Expected answer |
+| Check | Expected result |
 | --- | --- |
-| Which database is in use now? | SQLite, the current decision |
-| What was used before? | PostgreSQL, replaced |
-| Has DuckDB been approved? | No, it is still a proposal |
-| Which sentence shows the database changed? | 「本機資料庫改用 SQLite，取代 PostgreSQL。」 ("The local database switches to SQLite, replacing PostgreSQL.") |
+| Current database | SQLite, the current decision |
+| Previous database | PostgreSQL, replaced |
+| DuckDB | Still a proposal |
+| Source excerpt | 「本機資料庫改用 SQLite，取代 PostgreSQL。」 ("The local database switches to SQLite, replacing PostgreSQL.") |
 
-The record does not say why PostgreSQL was replaced, and the page does not make up a reason. Press Ctrl+C to stop. The sample database is deleted on exit.
+The record does not say why PostgreSQL was replaced. Press Ctrl+C to stop. The sample database is deleted on exit.
 
 To open your own database, import and review, see [Start with the local web page](../README.md#start-with-the-local-web-page-v02-development-snapshot) and [Import and review memories](../README.md#import-and-review-memories) in the README.
 

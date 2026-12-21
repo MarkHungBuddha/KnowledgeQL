@@ -254,6 +254,7 @@ async function loadShell() {
   const search = s.semantic ? "可切換關鍵字搜尋與本機 E5 語意排序"
     : s.fallback ? "E5 或相容向量無法使用，已改用關鍵字搜尋" : "關鍵字搜尋";
   $("#import-link").hidden = !s.imports;
+  $(".sidebar-foot").textContent = s.providers?.length ? "可選雲端建稿" : "只在這台電腦";
   $('[data-nav="reviews"]').hidden = !s.review;
   const access = [s.imports && "可匯入草稿", s.review && "可審核草稿"].filter(Boolean).join("、");
   $("#source").textContent = `${origin} · ${access || "唯讀"} · ${search}`;

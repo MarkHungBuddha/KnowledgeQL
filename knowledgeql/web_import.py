@@ -7,7 +7,7 @@ import secrets
 from threading import Lock
 import time
 
-from . import write
+from . import write, providers
 from .redact import Rules
 
 
@@ -16,11 +16,8 @@ class ExpiredPreview(ValueError):
 
 
 class Imports:
-    def __init__(self, model: str | None, port: int, rules: Rules):
-        if model is not None and (not model.strip() or not 1 <= port <= 65535):
-            raise ValueError("Expected a local model name and TCP port")
-        self.model = model
-        self.port = port
+    def __init__(self, rules: Rules, *, byok: bool = False):
+        self.byok = byok
         self.rules = rules
         self.lock = Lock()
         self.receipts = {}
@@ -50,13 +47,21 @@ class Imports:
             fields.add("confirm")
         elif action != "preview":
             raise ValueError
-        model = self.model
+        provider = body.get("provider")
+        if "provider" in body:
+            if (not self.byok or not isinstance(provider, str) or provider not in providers.DEFAULT_MODELS
+                    or "manual" in body):
+                raise ValueError
+            fields.add("provider")
+            if action == "confirm":
+                if body.get("allow_external") is not True:
+                    raise ValueError
+                fields.add("allow_external")
         if "manual" in body:
             if body["manual"] is not True:
                 raise ValueError
             fields.add("manual")
-            model = None
-        if model is None and action == "confirm":
+        if provider is None and action == "confirm":
             fields.add("changes")
         if "metadata" in body:
             fields.add("metadata")
@@ -72,8 +77,8 @@ class Imports:
         rules = Rules(self.rules.codes, self.rules.masks + extra, self.rules.domains)
         mask_digest = hashlib.sha256(masks.encode()).digest()
         if action == "preview":
-            shown = write.preview(path, raw, group, model, self.port, rules,
-                                  metadata=body.get("metadata"))
+            shown = write.preview(path, raw, group, None, 8080, rules,
+                                  metadata=body.get("metadata"), provider=provider)
             shown["confirm"] = self._issue(shown["confirm"], mask_digest)
             shown.pop("next")
             shown.pop("snapshot")
@@ -82,11 +87,11 @@ class Imports:
         if mask_digest != receipt[2]:
             raise ExpiredPreview
         try:
-            return write.stage(path, raw, group, model, self.port, receipt[1], rules,
-                               metadata=body.get("metadata"), items=body.get("changes"))
+            return write.stage(path, raw, group, None, 8080, receipt[1], rules,
+                               metadata=body.get("metadata"), items=body.get("changes"), provider=provider)
         except write.InvalidChange:
             # A failed manual validation writes nothing. Allow correction until original expiry.
-            if model is None:
+            if provider is None:
                 with self.lock:
                     if len(self.receipts) < 32:
                         self.receipts[token] = receipt

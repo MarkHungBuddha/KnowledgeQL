@@ -52,16 +52,16 @@ unset KNOWLEDGEQL_E5_DIR
 "$py" -m knowledgeql browse --demo
 ```
 
-瀏覽器會開啟只在 127.0.0.1 提供服務的網頁，終端機也會印出含本次存取碼的網址。這是另一份繁中合成資料，放在暫存資料夾，和 `agent-demo.db` 無關。試著找出下面四題的答案，點開記憶可看版本沿革和來源摘錄。
+瀏覽器會開啟只在 127.0.0.1 提供服務的網頁，終端機也會印出含本次存取碼的網址。這是另一份繁中合成資料，放在暫存資料夾，和 `agent-demo.db` 無關。用關鍵字 `SQLite` 搜尋，點開「本機資料庫改用 SQLite」查看版本沿革和來源摘錄。再到提案清單找 `DuckDB`。
 
-| 問題 | 應找到 |
+| 核對項目 | 範例內容 |
 | --- | --- |
-| 現在用哪個資料庫？ | SQLite，現行決策 |
-| 上一版用什麼？ | PostgreSQL，已被取代 |
-| DuckDB 通過了嗎？ | 還沒，仍是提案 |
-| 哪句話能證明換過資料庫？ | 「本機資料庫改用 SQLite，取代 PostgreSQL。」 |
+| 現行資料庫 | SQLite，現行決策 |
+| 前一版資料庫 | PostgreSQL，已被取代 |
+| DuckDB | 仍是提案 |
+| 變更依據 | 「本機資料庫改用 SQLite，取代 PostgreSQL。」 |
 
-紀錄沒有寫換掉 PostgreSQL 的原因，網頁也不會替你補上。看完按 Ctrl+C 停止，範例資料庫會一併刪除。
+紀錄沒有寫換掉 PostgreSQL 的原因。看完按 Ctrl+C 停止，範例資料庫會一併刪除。
 
 要開自己的資料庫、匯入和審核，請見 README 的[從本機網頁開始](../README.zh-TW.md#從本機網頁開始v02-開發快照)和[匯入與審核記憶](../README.zh-TW.md#匯入與審核記憶)。
 
@@ -123,7 +123,7 @@ Copilot 原生工作階段使用工作區根目錄的 `.mcp.json`，Grok Build �
 
 > 請先呼叫 KnowledgeQL 的 describe_schema，再用 query_memory 查出目前有效的資料庫決策。排除提案和已被取代的版本，用查到的 ID 呼叫 get_evidence。請列出決策、記憶編號與原文。若無法使用工具，請直接告訴我，不要猜測。
 
-正確答案是 **SQLite，記憶編號 2**。PostgreSQL 已被取代，DuckDB 仍是提案。原始紀錄如下。
+查詢結果應為 **SQLite，記憶編號 2**。PostgreSQL 已被取代，DuckDB 仍是提案。原始紀錄如下。
 
 > Switch to SQLite. Consider DuckDB. Run offline.
 

@@ -27,8 +27,13 @@ async function encode(file, text) {
 const labels = { KEY: "金鑰或密碼", IP: "IP 位址", URL: "內部網址", CODE: "客戶代碼", MASK: "手動遮蔽" };
 
 export function importPage(themes, h, source, types) {
-  const { review, manualOnly } = source;
-  const manual = h("input", { type: "checkbox", checked: manualOnly });
+  const { review, providers = [] } = source;
+  const names = { openai: "OpenAI", anthropic: "Claude（Anthropic）", gemini: "Gemini（Google）" };
+  const mode = h("select", { autocomplete: "off" },
+    h("option", { value: "manual", text: "手動建立草稿，不呼叫模型" }),
+    providers.map(p => h("option", { value: p.id, disabled: !p.ready,
+      text: names[p.id] + " · " + p.model + (p.ready ? "" : "（未設定金鑰）") })));
+  const missing = providers.filter(p => !p.ready);
   const group = h("select", {}, themes.map(t => h("option", { value: t.id, text: t.name })));
   const file = h("input", { type: "file", accept: ".txt,.md,.csv,text/plain,text/markdown" });
   const text = h("textarea", { rows: 6, placeholder: "貼上會議紀錄或決策內容", maxlength: 65536 });
@@ -62,13 +67,18 @@ export function importPage(themes, h, source, types) {
     h("label", {}, "或選取 UTF-8 檔案（最多 64 KiB）", file), clearFile,
     h("label", {}, "另外遮蔽的文字（選填）", masks),
     metadata.form,
-    !manualOnly && h("label", {}, manual, "手動建立草稿，不呼叫模型"),
+    providers.length > 0 && h("p", { class: "notice", text: "選用雲端模型時，確認送出後會將遮蔽後的全文和同主題的既有記憶傳給該供應商，可能產生費用。" }),
+    providers.length > 0 && h("label", {}, "建稿方式", mode),
+    missing.length > 0 && h("details", {},
+      h("summary", { text: "如何設定自備金鑰？" }),
+      h("p", { text: "在終端機執行對應指令，依提示輸入金鑰，再重新載入網頁。請先另存本頁尚未送出的文字。" }),
+      h("ul", {}, missing.map(p => h("li", {}, names[p.id], " ", h("code", { text: "knowledgeql key set " + p.id }))))),
     h("div", { class: "import-actions" }, preview, cancel));
   const page = h("div", { class: "import-page" },
     h("a", { href: "#/", text: "回總覽" }),
     h("h1", { tabindex: "-1", text: "匯入草稿" }),
     inputs, status, output);
-  inputs.prepend(h("p", { class: "lede", text: "預覽時，原文只送到這台電腦上的 KnowledgeQL，在記憶體中遮蔽。手動建稿時不會呼叫模型。檔案參照統一記為 web-import.txt。" }));
+  inputs.prepend(h("p", { class: "lede", text: "預覽時，KnowledgeQL 只在這台電腦的記憶體中遮蔽原文。手動建稿不會呼叫模型。檔案參照統一記為 web-import.txt。" }));
   let token = null;
 
   function discard() {
@@ -94,24 +104,44 @@ export function importPage(themes, h, source, types) {
     try {
       const request = { group: Number(group.value), masks: masks.value,
         metadata: metadata.values(), data: await encode(file.files[0], text.value) };
-      if (manual.checked) request.manual = true;
+      const provider = providers.find(p => p.id === mode.value && p.ready);
+      if (provider) request.provider = provider.id;
+      else if (mode.value === "manual") request.manual = true;
+      else throw new Error("destination");
       const shown = await post("preview", request);
       if (!page.isConnected) return;
       token = shown.confirm;
+      const destination = shown.destination;
+      if (!!destination !== !!provider || destination?.provider !== request.provider ||
+          (provider && (shown.meeting || destination.model !== provider.model ||
+            new URL(destination.url).origin !== "https://" + provider.host))) {
+        discard();
+        throw new Error("destination");
+      }
       inputs.hidden = true;
       const summary = Object.entries(shown.masked).map(([k, n]) => labels[k] + " " + n + " 組");
       const heading = h("h2", { tabindex: "-1", text: "核對遮蔽結果" });
-      const destination = shown.destination;
-      const confirm = button("確認送出並建立草稿", () => stage(request), true);
+      const consent = h("input", { type: "checkbox", autocomplete: "off" });
+      const name = names[request.provider];
+      const confirm = provider && button("送至 " + name + " 建稿", () => {
+        if (consent.checked) stage({ ...request, allow_external: true });
+      }, true);
+      if (provider) {
+        confirm.disabled = true;
+        consent.addEventListener("change", () => { confirm.disabled = !consent.checked; });
+      }
       status.textContent = "尚未呼叫模型或儲存草稿。請在 10 分鐘內確認。";
       const section = h("div"), note = h("p", { role: "status" });
       const controls = h("div", { class: "import-actions" });
       output.replaceChildren(heading,
         h("p", {}, group.selectedOptions[0].textContent, " · ", destination ? destination.model : "手動建立草稿",
           destination && [h("br"), h("code", { text: destination.url })]),
+        provider ? h("p", { class: "notice" },
+          "確認後，KnowledgeQL 會把遮蔽後的全文和下列 " + shown.candidates.length +
+          " 筆既有記憶傳到 " + name + "（" + provider.host + "）。這次請求可能產生費用。失敗時不會自動轉送給其他模型。") : "",
         h("p", { class: "notice" }, "待審草稿會保留遮蔽後的全文。核准後",
           shown.retention === "full" ? "仍保留遮蔽後的全文。" : "只留來源參照、SHA-256 和摘錄。",
-          destination ? "請檢查有沒有漏遮的文字，並確認本機模型不會轉送資料。" : "請檢查有沒有漏遮的文字。"),
+          "請檢查有沒有漏遮的文字。"),
         h("h3", { text: "來源資訊（不送給模型）" }),
         h("pre", { text: [shown.metadata.title, description(shown.metadata), shown.metadata.url]
           .filter(Boolean).join("\n") || "未填寫" }),
@@ -120,10 +150,11 @@ export function importPage(themes, h, source, types) {
           h("ul", {}, shown.findings.map(f => h("li", { text:
             (f.where === "source" ? "原文" : f.where.startsWith("source.") ? "來源資訊" : f.where.replace("memory ", "記憶 #")) +
             " 第 " + f.line + " 行 · " + f.placeholder + "（" + f.chars + " 字）" })))),
-        h("h3", { text: (destination ? "一起送出的既有記憶（" : "同主題的既有記憶（") + shown.candidates.length + " 筆）" }),
+        h("h3", { text: (provider ? "一起送出的既有記憶（" : "同主題的既有記憶（") + shown.candidates.length + " 筆）" }),
         h("div", {}, shown.candidates.map(m =>
           h("pre", { text: "#" + m.id + " · " + m.type + "\n" + m.content }))),
         section, note, controls,
+        provider ? h("label", {}, consent, "我同意這次將遮蔽後的全文和上述既有記憶送至 " + name + "，並了解可能產生費用。") : "",
         h("div", { class: "import-actions" }, destination && confirm, button("返回修改", () => {
           discard();
           masks.focus();
@@ -144,7 +175,9 @@ export function importPage(themes, h, source, types) {
       heading.focus({ preventScroll: true });
       window.scrollTo(0, 0);
     } catch (error) {
-      status.textContent = error.message === "size" ? "請提供 1 到 65,536 位元組的文字。"
+      status.textContent = error.message === "destination" ? "模型設定已變更，請確認建稿方式後重新預覽。"
+        : error.body?.reason === "credentials" ? "無法讀取金鑰。請在終端機檢查金鑰設定，再重新預覽。"
+        : error.message === "size" ? "請提供 1 到 65,536 位元組的文字。"
         : error.message === "422" ? "請檢查來源資訊。請使用有效日期和 HTTPS 永久連結，移除登入資訊、敏感文字和不必要的參數。"
         : "無法預覽。請確認來源是非空白的 UTF-8 文字，手動遮蔽項目合計不超過 50 項，每項最多 200 字。";
     } finally {
@@ -168,7 +201,7 @@ export function importPage(themes, h, source, types) {
     token = null;
     inputs.disabled = true;
     output.replaceChildren();
-    status.textContent = "已確認，正在等候本機模型回覆。";
+    status.textContent = "正在等候 " + names[request.provider] + " 回覆。";
     status.scrollIntoView({ block: "center" });
     try {
       const result = await post("confirm", { ...request, confirm });
@@ -176,8 +209,28 @@ export function importPage(themes, h, source, types) {
     } catch (error) {
       inputs.disabled = false;
       inputs.hidden = false;
-      status.textContent = error.message === "409" ? "預覽已失效，請重新預覽。"
-        : error.message === "422" ? "模型的引文和原文不符，未建立草稿。請核對文字或分段匯入。"
+      if (error.message === "422" && (error.body?.reason === "quote" || error.body?.error === "Quote mismatch")) {
+        const item = Number.isInteger(error.body.item) ? "第 " + (error.body.item + 1) + " 筆" : "";
+        status.textContent = "模型整理的" + item + "引文與原文不符，整份草稿都沒儲存。輸入仍在本頁，可改用手動建稿或分段匯入。";
+        output.replaceChildren(button("用這份資料手動建稿", () => {
+          mode.value = "manual";
+          showPreview();
+        }, true));
+        status.scrollIntoView({ block: "center" });
+        return;
+      }
+      status.textContent = error.body?.reason === "provider"
+        ? names[request.provider] + " 未建立草稿，也未轉送給其他模型。" + ({
+          auth: "請檢查金鑰和模型權限。",
+          quota: "已達用量或請求頻率上限，請檢查額度。",
+          timeout: "等候回覆逾時，供應商仍可能計費。",
+          network: "連線中斷，請確認網路狀態。",
+          response: "回覆格式或引文範圍有誤，請分段匯入。",
+          incomplete: "回覆不完整，請分段匯入。",
+          limit: "資料量超過上限，請分段匯入。"
+        }[error.body.code] || "請檢查服務狀態和模型設定。")
+        : error.body?.reason === "credentials" ? "無法讀取金鑰。請在終端機檢查金鑰設定，再重新預覽。"
+        : error.message === "409" ? "預覽已失效，請重新預覽。"
         : review ? "無法確認匯入結果。請先查看「待審草稿」，避免重複匯入。"
         : "無法確認匯入結果。請先用 CLI 的 review 檢查待審草稿。";
       status.scrollIntoView({ block: "center" });

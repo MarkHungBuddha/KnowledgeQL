@@ -19,7 +19,7 @@ import sqlite3
 import tempfile
 from urllib.parse import parse_qs, urlsplit
 
-from . import upgrade, write
+from . import cloud, credentials, providers, upgrade, write
 from .embedding import LocalE5
 from .redact import Rules
 from .service import KnowledgeQL
@@ -89,6 +89,8 @@ def route(service: KnowledgeQL, path: str, params: dict, source: dict) -> dict:
         raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
     match parts[1:]:
         case ["overview"]:
+            if "providers" in source:
+                source = {**source, "providers": cloud.options()}
             return service.overview() | {"source": source}
         case ["sources"]:
             return service.list_sources()
@@ -271,13 +273,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {
                     "error": "Invalid change", "item": exc.index, "reason": exc.reason})
             if isinstance(exc, write.QuoteMismatch):
-                return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Quote mismatch"})
+                return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {
+                    "error": "Quote mismatch", "item": exc.index, "reason": exc.reason})
             return self._json(HTTPStatus.BAD_REQUEST, {"error": "Import failed"})
         except write.OverlapUnconfirmed as exc:
             return self._json(HTTPStatus.CONFLICT, {"error": "Overlap unconfirmed",
                                                     "affected": exc.affected})
         except write.StaleReview as exc:
             return self._json(HTTPStatus.CONFLICT, {"error": "Stale review", "delta": exc.delta})
+        except credentials.CredentialError:
+            return self._json(HTTPStatus.BAD_REQUEST, {"error": "API key unavailable", "reason": "credentials"})
+        except providers.ProviderError as exc:
+            return self._json(HTTPStatus.BAD_GATEWAY, {
+                "error": "Provider failed", "reason": "provider", "code": exc.reason})
         except InvalidSource:
             return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "Invalid source details"})
         except ExpiredPreview:
@@ -372,8 +380,8 @@ def open_browser_server(path: Path | None, model: Path | None, port: int, *,
         if imports:
             server.imports = imports
             source["imports"] = True
-            if imports.model is None:
-                source["manualOnly"] = True
+            if imports.byok:
+                source["providers"] = []  # Query key availability only on authenticated overview requests.
         yield server
 
 

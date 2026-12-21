@@ -213,13 +213,12 @@ class WriteTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def test_cli_with_local_http(self):
+    def test_experimental_local_http_with_cli_review(self):
         self.file.write_bytes("SQLite".encode())
         with local_chat(json.dumps({"claims": [claim("SQLite").model_dump()]})) as (port, requests):
-            args = ("import", str(self.file), "--group", "7", "--llm", "test", "--port", str(port))
-            shown = self.cli(*args)
+            shown = write.preview(self.path, self.file, 7, "test", port)
             self.assertEqual((shown["sent"], requests), (False, []))
-            self.cli(*args, "--confirm", shown["confirm"])
+            write.stage(self.path, self.file, 7, "test", port, shown["confirm"])
         endpoint, request = requests[0]
         self.assertEqual(endpoint, "/v1/chat/completions")
         self.assertEqual(request["response_format"]["type"], "json_schema")
@@ -249,10 +248,10 @@ class WriteTests(unittest.TestCase):
     def test_real_local_pipeline(self):
         path = self.path.with_name("local.db")
         self.cli("init", path=path)
-        self.file.write_text("We chose SQLite. We might try DuckDB.", encoding="utf8")
-        args = ("import", str(self.file), "--llm", os.getenv("KNOWLEDGEQL_LLM", "qwen"),
-                "--port", os.environ["KNOWLEDGEQL_LLM_PORT"])
-        self.cli(*args, "--confirm", self.cli(*args, path=path)["confirm"], path=path)
+        self.file.write_bytes(b"We chose SQLite. We might try DuckDB.")
+        args = (path, self.file, 1, os.getenv("KNOWLEDGEQL_LLM", "qwen"),
+                int(os.environ["KNOWLEDGEQL_LLM_PORT"]))
+        write.stage(*args, write.preview(*args)["confirm"])
         draft = self.cli("review", "1", path=path)
         self.assertEqual([i["type"] for i in draft["changes"]], ["DECISION", "PROPOSAL"])
         model = os.environ["KNOWLEDGEQL_E5_DIR"]

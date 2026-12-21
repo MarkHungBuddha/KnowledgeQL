@@ -8,7 +8,7 @@
 
 KnowledgeQL 把專案裡的決策、提案、規則和事實存成記憶，每筆都連回當時的原文。接手專案的人能查出現在採用什麼、之前用什麼、哪個方案還沒通過，以及根據哪段紀錄。
 
-適合在自己電腦上管理專案知識的開發者。一般使用者在本機網頁瀏覽、匯入和審核，熟悉 SQL 的人用 CLI，AI Agent 透過唯讀的 MCP 工具查詢。人和 Agent 查的是同一份資料，版本和來源一致。資料庫存在本機，匯入時先遮蔽敏感文字，確認後才送到 127.0.0.1 上你指定的模型服務。
+適合在自己電腦上管理專案知識的開發者。一般使用者在本機網頁瀏覽、匯入和審核，熟悉 SQL 的人用 CLI，AI Agent 透過唯讀的 MCP 工具查詢。人和 Agent 查的是同一份資料，版本和來源一致。資料庫存在本機。手動建稿不會外送資料。自動建稿需自備 API 金鑰，確認後才會把遮蔽過的資料送給指定的供應商。
 
 ## 從本機網頁開始（v0.2 開發快照）
 
@@ -63,37 +63,43 @@ knowledgeql --db project.db --model .venv/e5 browse
 
 **v0.3 開發版**　要使用手動建稿、編輯草稿或先核准再補建向量，請在這份原始碼的根目錄執行 `python -m pip install -e .`。上方的 v0.2 快照尚未包含這些功能。沒有安裝任何模型時，可直接[手動建立草稿](#手動建立草稿)，核准後就能用關鍵字搜尋。
 
-網頁和 CLI 都能建立待審草稿。加上 `--review` 就能在網頁核准或退回，MCP 工具維持唯讀。若要讓模型整理草稿，請使用信任的本機聊天模型伺服器，並確認 `POST /v1/chat/completions` 支援 JSON Schema。確認預覽後，KnowledgeQL 才會把遮蔽後的原文，以及**所選群組目前有效、已排除未確認舊資料的記憶**（同樣遮蔽過）送到 127.0.0.1 的指定連接埠。請確認該服務不會把資料轉送到外部。
+網頁和 CLI 都能建立待審草稿。手動建稿用 `--manual`，不用模型。自動建稿需自備 API 金鑰（BYOK），可選 OpenAI、Anthropic 或 Gemini。核准和退回都要另外操作，MCP 工具維持唯讀。
 
-若要試跑，可在另一個終端機用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 啟動 [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF)。請換成實際的 GGUF 路徑。小型模型可能誤判決策類型，或漏掉版本取代關係。
+### 設定自動建稿用的金鑰
+
+要把金鑰存進系統金鑰庫，請在專案根目錄執行以下指令。依需要把 `openai` 換成 `anthropic` 或 `gemini`。等終端機提示再輸入金鑰，輸入時畫面不會顯示金鑰。
 
 ```sh
-llama-server -m qwen2.5-0.5b-instruct-q4_k_m.gguf --alias qwen --host 127.0.0.1 --port 8080 -c 8192
+python -m pip install -e ".[byok]"
+knowledgeql key set openai
+knowledgeql key status
 ```
+
+也可以在啟動前設定環境變數 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 或 `GEMINI_API_KEY`（也接受 `GOOGLE_API_KEY`）。程式會優先使用環境變數。`knowledgeql key delete openai` 只會刪除系統金鑰庫裡的金鑰。`key status` 只列出金鑰來源，不顯示金鑰，也不會連線測試。
+
+**送出前請核對資料。** 你確認後，指定的供應商會收到遮蔽後的全文，包括會議紀錄，以及同主題目前有效且已遮蔽的記憶，尚未確認的舊資料會排除。規則可能漏遮敏感內容，資料不能外送時請用手動建稿。請求即使逾時也可能計費。KnowledgeQL 只送一次，失敗時不會自動重試或改送其他模型。模型回傳行號後，程式在本機擷取引文。核准前請逐筆確認草稿是否符合原意。
 
 ### 網頁匯入
 
-請先準備 v0.2 資料庫。若要從空白資料庫開始，可用新檔名執行 `knowledgeql --db team.db init --theme Storage`。接著啟動網頁並指定本機模型。
+請先準備 v0.2 資料庫。若要從空白資料庫開始，可用新檔名執行 `knowledgeql --db team.db init --theme Storage`。以下指令會啟用手動建稿、雲端建稿和草稿審核。
 
 ```sh
-knowledgeql --db team.db browse --llm qwen --llm-port 8080 --review
+knowledgeql --db team.db browse --byok --review
 ```
 
-1. 點「匯入」，選擇主題，貼上文字或選取 UTF-8 文字檔。來源上限為 64 KiB，包含 BOM。要補遮人名、客戶名稱等文字，請在「另外遮蔽的文字」每行填一項。
+1. 點「匯入」，在「建稿方式」選擇供應商，再選主題，貼上文字或選取 UTF-8 文字檔。來源上限為 64 KiB，包含 BOM。要補遮人名、客戶名稱等文字，請在「另外遮蔽的文字」每行填一項。
 2. 點「預覽遮蔽結果」。瀏覽器把原始內容送到本機 KnowledgeQL，在記憶體中套用與 CLI 相同的規則。此時不呼叫模型，也不寫入資料庫。請核對遮蔽後的原文、既有記憶、目的地和保存政策。展開遮蔽統計可看行號與字數。需要補遮就點「返回修改」，也可取消匯入。
-3. 點「確認送出並建立草稿」，瀏覽器會再送一次相同內容到本機服務。確認碼限用一次，10 分鐘內有效。程式重新檢查預覽，內容或候選有變動就停止。模型回覆通過檢查後才會建立草稿。待審期間會保留遮蔽後的全文。
+3. 勾選同意這次外送資料，再點標有供應商名稱的建稿按鈕。瀏覽器會再送一次相同內容到本機服務。確認碼限用一次，10 分鐘內有效。程式重新檢查預覽，內容或候選有變動就停止。模型回覆通過檢查後才會建立草稿。待審期間會保留遮蔽後的全文。
 4. 點「核對草稿與原文」，或從導覽選單進入「待審草稿」。逐筆核對遮蔽後的原文、摘錄、類型和預計變更。類型、內容或摘錄不對時，先點「編輯草稿」修改，見[編輯草稿](#編輯草稿)。確認無誤後點「核准整批」或「退回整批」，最後按確認。核准提案只會把它收錄為提案。核准或退回後，系統會清除草稿本文。
 5. 也可以用 `knowledgeql --db team.db review 1` 查閱草稿，將 1 換成畫面顯示的編號。若送出後斷線，先用 `knowledgeql --db team.db review` 查詢待審清單，以免重複匯入。
 
-加上 `--review` 後，持有啟動網址的人能查看和審核這份資料庫的**所有待審草稿**，包括 CLI 建立的草稿和遮蔽後的全文。只想匯入就省略 `--review`。只想審核可省略 `--llm`，不必啟動聊天模型。要在核准時一併建立向量，可在 `browse` 前加上 `--model .venv/e5`，也可以[稍後補建向量索引](#稍後補建向量索引)。核准和退回都會核對草稿摘要值。核准時若主題內容已變更，請退回再重新匯入。
+加上 `--review` 後，持有啟動網址的人能查看和審核這份資料庫的**所有待審草稿**，包括 CLI 建立的草稿和遮蔽後的全文。只想匯入就省略 `--review`。只想審核就用 `--review`，省略 `--byok`。要在核准時一併建立向量，可在 `browse` 前加上 `--model .venv/e5`，也可以[稍後補建向量索引](#稍後補建向量索引)。核准和退回都會核對草稿摘要值。核准時若主題內容已變更，請退回再重新匯入。
 
-模型若在引文末尾多加一個「.」或「。」，系統只在去掉句點後能唯一對回原文完整一行時修正摘錄。其他無法逐字核對的引文會阻止建立草稿。
-
-網頁匯入統一使用檔案參照 `web-import.txt`，並保留來源位元組的 SHA-256。瀏覽器不傳檔名或路徑。啟動時可另外指定 `--codes`、`--masks`、`--domains`，規則檔改動後需重啟。網頁補遮和 `--masks` 合計最多 50 項，每項最多 200 字。`--llm-port` 指定模型的連接埠，`--port` 指定網頁的連接埠。預覽不需要啟動模型。請勿分享啟動網址，取得網址的人可在本機使用已啟用的功能。`--demo` 和 v0.1 舊檔不開放匯入。
+網頁匯入統一使用檔案參照 `web-import.txt`，並保留來源位元組的 SHA-256。瀏覽器不傳檔名或路徑。啟動時可另外指定 `--codes`、`--masks`、`--domains`，規則檔改動後需重啟。網頁補遮和 `--masks` 合計最多 50 項，每項最多 200 字。`--port` 指定網頁的連接埠。請勿分享啟動網址，取得網址的人可在本機使用已啟用的功能。`--demo` 和 v0.1 舊檔不開放匯入。
 
 ### 手動建立草稿
 
-在這份原始碼中執行 `knowledgeql --db team.db browse --manual --review`，不用啟動聊天模型。若已用 `--llm` 開啟網頁，匯入時勾選「手動建立草稿，不呼叫模型」即可。
+在這份原始碼中執行 `knowledgeql --db team.db browse --manual --review`，不需要模型。若已用 `--byok` 開啟網頁，「建稿方式」預設為「手動建立草稿，不呼叫模型」。
 
 點「預覽遮蔽結果」，核對原文後選擇類型和動作，填寫內容，再從遮蔽後的原文複製一段作為摘錄。每份草稿最多 32 筆。點「確認建立草稿」後，若有一筆沒通過檢查，可在原本的 10 分鐘內修正再送。建稿後仍須審核。核准時不必載入 E5。
 
@@ -184,7 +190,7 @@ knowledgeql --db team.db approve 2 --digest REVIEWED_SHA256 --confirm-overlap
 CLI 可用以下指令預覽、列出來源或查指定編號。確認時重複第一行的所有參數並加上 `--confirm` 和確認碼。請把範例的 9 換成實際來源編號。
 
 ```sh
-knowledgeql --db team.db import meeting.txt --llm qwen --source-type meeting --source-title "Storage review" --source-date 2026-04-08 --source-author "Platform" --source-location "Item 2"
+knowledgeql --db team.db import meeting.txt --provider openai --source-type meeting --source-title "Storage review" --source-date 2026-04-08 --source-author "Platform" --source-location "Item 2"
 knowledgeql --db team.db sources
 knowledgeql --db team.db sources 9
 ```
@@ -198,8 +204,8 @@ knowledgeql --db team.db sources 9
 ```sh
 knowledgeql --db team.db init --theme Storage
 python -c "from pathlib import Path; Path('meeting.txt').open('x', encoding='utf8').write('We chose SQLite. We might try DuckDB.')"
-knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080
-knowledgeql --db team.db import meeting.txt --group 1 --llm qwen --port 8080 --confirm PREVIEW_SHA256
+knowledgeql --db team.db import meeting.txt --group 1 --provider openai
+knowledgeql --db team.db import meeting.txt --group 1 --provider openai --confirm PREVIEW_SHA256
 knowledgeql --db team.db review
 knowledgeql --db team.db review 1
 ```
@@ -280,7 +286,7 @@ knowledgeql --db team.db index-status
 | 檔案以外的副本 | 交易進行中的 rollback journal 刪除後仍可能留在磁碟上；檔案系統快照、雲端同步和備份也會保留當時的版本。這些只能靠刪除或輪替備份處理 |
 
 
-若要測試完整的本機流程，請設定環境變數 `KNOWLEDGEQL_E5_DIR=.venv/e5`、`KNOWLEDGEQL_LLM_PORT=8080` 和 `KNOWLEDGEQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
+本機模型建稿只保留在實驗測試中。若要執行這些測試，請設定環境變數 `KNOWLEDGEQL_E5_DIR=.venv/e5`、`KNOWLEDGEQL_LLM_PORT=8080` 和 `KNOWLEDGEQL_LLM=qwen`，再執行上方測試指令。預設測試會啟動本機模擬伺服器，使用固定向量並刻意觸發資料庫錯誤來檢查交易能否復原。
 
 ## 升級 v0.1 資料庫
 
@@ -513,7 +519,7 @@ SELECT m.id FROM memories AS m
 WHERE m.valid_from <= :t AND (m.valid_to IS NULL OR :t < m.valid_to);
 ```
 
-查歷史時不自動加上 `status = 'ACTIVE'`，以免漏掉當時有效、後來被取代的版本。這只能回答某時點哪些記憶有效。若要重建當時系統已知的內容，還需要記錄資料寫入時間。
+查歷史時不自動加上 `status = 'ACTIVE'`，以免漏掉當時有效、後來被取代的版本。這項查詢只能列出指定時間有效的記憶。若要重建當時系統已知的內容，還需要記錄資料寫入時間。
 
 ### 3. 跨主題查詢
 

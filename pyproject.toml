@@ -12,6 +12,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 dynamic = ["dependencies"]
 
+[project.optional-dependencies]
+byok = ["keyring>=25.6,<26"]
+
 [project.urls]
 Homepage = "https://github.com/MarkHungBuddha/KnowledgeQL"
 Documentation = "https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md"

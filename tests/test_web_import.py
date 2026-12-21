@@ -17,7 +17,7 @@ from knowledgeql.service import KnowledgeQL
 from knowledgeql.web_import import Imports
 from test_import_preview import PLANTED, RULES, SOURCE, leaked
 from test_upgrade import V010, legacy_database
-from test_write import claim, local_chat
+from test_write import claim
 
 
 def encoded(data):
@@ -37,11 +37,11 @@ class WebImportTests(unittest.TestCase):
         self.raw = b"\xef\xbb\xbf" + (SOURCE + "\r\nWe chose Go.").encode()
         self.body = dict(group=1, data=encoded(self.raw), masks=PLANTED["mask"])
 
-    def start(self, *, enabled=True, review=False, manual=False, model=None, output="We chose Go."):
-        reply = json.dumps({"claims": [claim(output, quote="We chose Go.").model_dump()]})
-        port, self.requests = self.enterContext(local_chat(reply))
+    def start(self, *, enabled=True, review=False, model=None, byok=False):
+        self.requests = []
+        self.enterContext(patch("knowledgeql.write.extract", side_effect=AssertionError("local import")))
         rules = Rules(codes=RULES.codes, domains=("company.example",))
-        imports = Imports(None if manual else "qwen", port, rules) if enabled else None
+        imports = Imports(rules, byok=byok) if enabled else None
         server = self.enterContext(open_browser_server(self.path, model, 0, imports=imports, review=review))
         worker = Thread(target=server.serve_forever, args=(0.02,), daemon=True)
         worker.start()
@@ -67,8 +67,57 @@ class WebImportTests(unittest.TestCase):
             self.assertFalse(leaked(raw))
             return json.loads(raw)
 
+    def start_hosted(self, output="We chose Go."):
+        self.start(byok=True, review=True)
+        self.body["provider"] = "openai"
+        self.enterContext(patch("knowledgeql.credentials.get_key", return_value="dummy"))
+
+        def generate(provider, model, key, messages, schema):
+            self.requests.append(json.loads(messages[-1]["content"]))
+            note = dict(start=4, end=4, type="DECISION", content=output, action="ADD", target_id=0)
+            return json.dumps({"claims": [note]})
+
+        self.enterContext(patch("knowledgeql.providers.generate", side_effect=generate))
+
+    def test_minutes_require_explicit_external_consent(self):
+        self.start_hosted()
+        data = "# 營運週會\n## 進度\n" + "".join(f"- 第 {i} 批已送達。\n" for i in range(6))
+        body = dict(self.body, data=encoded(data.encode()))
+        preview = self.post("preview", body)
+        self.assertNotIn("meeting", preview)
+        self.assertEqual(preview["destination"]["provider"], "openai")
+        self.post("confirm", dict(body, confirm=preview["confirm"]), 400)
+        self.assertEqual(self.post("list", {}), {"pending": []})
+        self.assertEqual(self.requests, [])
+
+    def test_minutes_without_provider_are_manual_only(self):
+        self.start(review=True)
+        data = "# 每週會議紀錄\n## 進度\n" + "".join(f"- 第 {i} 批已送達。\n" for i in range(33))
+        body = dict(self.body, data=encoded(data.encode()))
+        preview = self.post("preview", body)
+        self.assertIsNone(preview["destination"])
+        self.assertNotIn("meeting", preview)
+        self.post("confirm", dict(body, confirm=preview["confirm"]), 400)
+        self.assertEqual(self.post("list", {}), {"pending": []})
+
+    def test_model_quote_mismatch_reports_position_and_allows_manual_recovery(self):
+        self.start_hosted()
+        shown = self.post("preview", self.body)
+        first = claim("We chose Go.", quote="We chose Go.")
+        second = claim("Consider Rust", quote="This sentence is absent.")
+        with patch("knowledgeql.cloud.extract", return_value=[first, second]):
+            error = self.post("confirm", dict(self.body, confirm=shown["confirm"], allow_external=True), 422)
+        self.assertEqual(error, dict(error="Quote mismatch", item=1, reason="quote"))
+        self.assertEqual(self.post("list", {}), {"pending": []})
+        manual = dict(self.body, manual=True)
+        del manual["provider"]
+        preview = self.post("preview", manual)
+        result = self.post("confirm", dict(manual, confirm=preview["confirm"], changes=[first.model_dump()]))
+        self.assertEqual([row["id"] for row in self.post("list", {})["pending"]], [result["review_id"]])
+        self.assertEqual(self.requests, [])
+
     def test_manual_validation_retry_and_replay(self):
-        self.start(manual=True, review=True)
+        self.start(review=True)
         shown = self.post("preview", self.body)
         self.assertIsNone(shown["destination"])
         item = claim("We chose Go.", quote="We chose Go.").model_dump()
@@ -88,8 +137,8 @@ class WebImportTests(unittest.TestCase):
         self.assertEqual(self.requests, [])
 
     def test_manual_choice_is_bound_to_preview(self):
-        self.start()
         manual = self.body | {"manual": True}
+        self.start_hosted()
         shown = self.post("preview", manual)
         self.assertIsNone(shown["destination"])
         self.post("confirm", self.body | {"confirm": shown["confirm"]}, 400)
@@ -117,15 +166,16 @@ class WebImportTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_confirm_creates_only_one_masked_pending_draft(self):
-        self.start()
+        self.start_hosted()
         shown = self.post("preview", self.body)
-        payload = self.body | {"confirm": shown["confirm"]}
+        payload = self.body | {"confirm": shown["confirm"], "allow_external": True}
         result = self.post("confirm", payload)
         self.post("confirm", payload, 409)
         self.assertEqual(result["state"], "PENDING")
         self.assertEqual(len(self.requests), 1)
-        request = json.loads(self.requests[0][1]["messages"][-1]["content"])
-        self.assertEqual(request, {"source": shown["source"], "current": shown["candidates"]})
+        request = self.requests[0]
+        self.assertEqual(request["source"], [[i, t] for i, t in enumerate(shown["source"].splitlines(), 1)])
+        self.assertEqual(request["current"][0]["content"], "[IP-2]")
         draft = write.review(self.path, result["review_id"])
         self.assertFalse(leaked(str(draft)))
         self.assertEqual(draft["source"], shown["source"])
@@ -135,17 +185,17 @@ class WebImportTests(unittest.TestCase):
         self.assertNotIn(PLANTED["key"].encode(), self.path.read_bytes())
 
     def test_changed_input_expired_receipt_and_changed_group(self):
-        self.start()
+        self.start_hosted()
         for override, code in (({"masks": "extra"}, 409), ({"data": encoded(b"other")}, 400)):
             token = self.post("preview", self.body)["confirm"]
-            self.post("confirm", self.body | override | {"confirm": token}, code)
+            self.post("confirm", self.body | override | {"confirm": token, "allow_external": True}, code)
         token = self.post("preview", self.body)["confirm"]
         with patch("knowledgeql.web_import.time.monotonic", return_value=1e15):
-            self.post("confirm", self.body | {"confirm": token}, 409)
+            self.post("confirm", self.body | {"confirm": token, "allow_external": True}, 409)
         token = self.post("preview", self.body)["confirm"]
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE themes SET name='Other'")
-        self.post("confirm", self.body | {"confirm": token}, 400)
+        self.post("confirm", self.body | {"confirm": token, "allow_external": True}, 400)
         self.assertEqual(self.requests, [])
 
     def test_authentication_and_fixed_request_shape(self):
@@ -165,25 +215,25 @@ class WebImportTests(unittest.TestCase):
         self.assertEqual(self.requests, [])
 
     def test_source_preview_is_bound_to_confirmation_and_excluded_from_chat(self):
-        self.start()
+        self.start_hosted()
         metadata = {"title": PLANTED["mask"], "url": "https://team.atlassian.net/browse/KQL-2"}
         body = self.body | {"metadata": metadata}
         shown = self.post("preview", body)
         self.assertEqual(shown["metadata"]["title"], "[MASK-1]")
         self.assertEqual(shown["metadata"]["key"], "KQL-2")
-        self.post("confirm", body | {"metadata": {}, "confirm": shown["confirm"]}, 400)
+        self.post("confirm", body | {"metadata": {}, "confirm": shown["confirm"], "allow_external": True}, 400)
         self.post("preview", body | {"metadata": {"url": "file:///private"}}, 422)
         self.assertEqual(self.requests, [])
-        result = self.post("confirm", body | {"confirm": self.post("preview", body)["confirm"]})
+        result = self.post("confirm", body | {"confirm": self.post("preview", body)["confirm"], "allow_external": True})
         self.assertNotIn("KQL-2", str(self.requests))
         draft = write.review(self.path, result["review_id"])
         self.assertEqual(draft["metadata"], shown["metadata"])
 
     def test_model_leak_never_reaches_response_or_storage(self):
-        self.start(output=PLANTED["mask"])
+        self.start_hosted(output=PLANTED["mask"])
         before = self.path.read_bytes()
         token = self.post("preview", self.body)["confirm"]
-        self.post("confirm", self.body | {"confirm": token}, 400)
+        self.post("confirm", self.body | {"confirm": token, "allow_external": True}, 400)
         self.assertEqual(len(self.requests), 1)
         self.assertEqual(self.path.read_bytes(), before)
 
@@ -193,12 +243,13 @@ class WebImportTests(unittest.TestCase):
         old = legacy_database(self.path.with_name("old.db"), (V010 / "sample.sql").read_text("utf8"))
         for path in (None, old):
             with self.assertRaisesRegex(ValueError, "read-only"):
-                with open_browser_server(path, None, 0, imports=Imports("qwen", 8080, Rules())):
+                with open_browser_server(path, None, 0, imports=Imports(Rules())):
                     self.fail("Unexpected writable server")
 
     def stage_web(self):
         token = self.post("preview", self.body)["confirm"]
-        return {"id": self.post("confirm", self.body | {"confirm": token})["review_id"]}
+        payload = dict(self.body, confirm=token, changes=[claim("We chose Go.").model_dump()])
+        return {"id": self.post("confirm", payload)["review_id"]}
 
     def test_review_needs_explicit_opt_in(self):
         self.start()

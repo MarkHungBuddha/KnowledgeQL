@@ -7,8 +7,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from typer.testing import CliRunner
 
 from knowledgeql import initialize, load_vec, write
+from knowledgeql.cli import app
 from knowledgeql.redact import Rules, Table
 from knowledgeql.service import KnowledgeQL
 from test_write import local_chat
@@ -154,26 +158,40 @@ class ImportPreviewTests(unittest.TestCase):
 
     def test_cli_preview_then_confirm(self):
         codes, masks = self.dir / "codes.txt", self.dir / "masks.txt"
-        codes.write_text("# 客戶代碼\nACME-\\d{4,}\n", encoding="utf8")
-        masks.write_text(PLANTED["mask"] + "\n", encoding="utf8")
-        shown = None
-        with local_chat('{"claims": []}') as (port, requests):
-            args = ("import", str(self.file), "--group", "7", "--llm", "qwen", "--port", str(port),
-                    "--codes", str(codes), "--masks", str(masks))
-            first = self.cli(*args)
-            self.assertEqual(first.returncode, 0, first.stderr)
-            self.assertIn("Nothing was sent", first.stderr)
-            self.assertEqual(requests, [])
-            shown = json.loads(first.stdout)
-            second = self.cli(*args, "--confirm", shown["confirm"])
-            self.assertEqual(second.returncode, 1)  # the stub model returns no claims
-            self.assertEqual(len(requests), 1)
-            without_rules = self.cli(*args[:-4], "--confirm", shown["confirm"])
+        codes.write_bytes("# 客戶代碼\nACME-\\d{4,}\n".encode())
+        masks.write_bytes((PLANTED["mask"] + "\n").encode())
+        args = ("import", str(self.file), "--group", "7", "--provider", "openai",
+                "--codes", str(codes), "--masks", str(masks))
+        first = self.cli(*args)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertIn("Nothing was sent", first.stderr)
+        self.assertIn("External provider: openai", first.stderr)
+        shown = json.loads(first.stdout)
+        self.assertEqual(shown["destination"]["provider"], "openai")
+        runner = CliRunner()
+        base = ("--db", str(self.path))
+        confirm = ("--confirm", shown["confirm"])
+        note = dict(start=1, end=1, type="DECISION", content="資料庫搬遷。", action="ADD", target_id=0)
+        with patch("knowledgeql.credentials.get_key", return_value="dummy") as key, \
+                patch("knowledgeql.providers.generate", return_value=json.dumps({"claims": [note]})) as send:
+            without_rules = runner.invoke(app, [*base, *args[:-4], *confirm])
             self.assertIn("no longer matches", without_rules.stderr)
-            self.assertEqual(len(requests), 1)
-        for output in (first.stdout, first.stderr, second.stdout, second.stderr,
-                       json.dumps(requests, ensure_ascii=False)):
+            key.assert_not_called()
+            send.assert_not_called()
+            self.assertEqual(self.drafts(), 0)
+            result = runner.invoke(app, [*base, *args, *confirm])
+            self.assertEqual(result.exit_code, 0, result.output)
+            self.assertEqual(json.loads(result.stdout)["state"], "PENDING")
+            key.assert_called_once_with("openai")
+            send.assert_called_once()
+        for output in (first.stdout, first.stderr, without_rules.output, result.output, str(send.call_args)):
             self.assertEqual(leaked(output), [])
+        self.assertEqual(self.drafts(), 1)
+
+    def test_no_local_model_import_option(self):
+        for args in (("import", str(self.file)), ("browse", "--demo", "--manual", "--no-open")):
+            result = self.cli(*args, "--llm", "qwen")
+            self.assertEqual(result.returncode, 2)
         self.assertEqual(self.drafts(), 0)
 
 
