@@ -1,8 +1,11 @@
 # KnowledgeQL
 
+> [!IMPORTANT]
+> **Development ended on December 21, 2026.** The final release was v0.1.0. The source code and documentation for the unreleased v0.2 and v0.3 features remain available for reference.
+
 [MIT License](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/LICENSE) · [Release checks and security](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/validation.md) · [CI](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
-English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.zh-TW.md) · [Development roadmap (Traditional Chinese)](docs/roadmap.zh-TW.md)
+English · [繁體中文](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.zh-TW.md) · [Past development plans (Traditional Chinese)](docs/roadmap.zh-TW.md)
 
 **[Quick start](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.md)** · Look up a sample decision and its source in a local web page without downloading a model, or let Codex, Claude Code, GitHub Copilot and Grok Build query the same data.
 

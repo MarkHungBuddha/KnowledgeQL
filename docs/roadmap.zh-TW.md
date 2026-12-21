@@ -1,5 +1,8 @@
 # KnowledgeQL 開發計畫
 
+> [!IMPORTANT]
+> **KnowledgeQL 已於 2026 年 12 月 21 日終止開發。** 以下保留當時的規劃與驗收紀錄，未完成的項目不再執行。
+
 規劃基準為 [v0.1.0](https://github.com/MarkHungBuddha/KnowledgeQL/tree/474edab654d927857db5cb0f78a92b2c99de3eb8)。下列版本、功能和驗收目標都是提案。現有功能見 [README](../README.zh-TW.md)，規劃依據見[實測報告](assessment.zh-TW.md)。
 
 ## 先把哪件事做好？

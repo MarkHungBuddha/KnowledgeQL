@@ -1,8 +1,11 @@
 # KnowledgeQL
 
+> [!IMPORTANT]
+> **KnowledgeQL 已於 2026 年 12 月 21 日終止開發。** 最後一個正式版本是 v0.1.0。v0.2 和 v0.3 的功能未正式發行，相關原始碼與文件保留供參考。
+
 [MIT 授權](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/LICENSE) · [發布前驗收與安全性審查](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/validation.zh-TW.md) · [CI](https://github.com/MarkHungBuddha/KnowledgeQL/actions/workflows/ci.yml)
 
-[English](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.md) · 繁體中文 · [開發計畫](docs/roadmap.zh-TW.md)
+[English](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/README.md) · 繁體中文 · [開發計畫（歷史紀錄）](docs/roadmap.zh-TW.md)
 
 **[快速上手](https://github.com/MarkHungBuddha/KnowledgeQL/blob/main/docs/quickstart.zh-TW.md)** · 免下載模型，在本機網頁查範例的決策和原文，或讓 Codex、Claude Code、GitHub Copilot 與 Grok Build 查同一份資料。
 
